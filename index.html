@@ -42,6 +42,11 @@ h2{font:500 14px 'Inter Tight',sans-serif;color:var(--mut);margin:0 0 12px}
 .buy{color:var(--neon)}.sell{color:var(--pink)}
 .leg{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mut);margin-bottom:8px}
 .leg span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;background:var(--c)}
+.mlgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:14px}
+.mlgrid .card{padding:16px;border-radius:18px;background:#0f0d18}
+.formula{font:12px/1.4 ui-monospace,monospace;color:var(--mut);overflow-wrap:anywhere;margin:6px 0 10px}
+table{width:100%;border-collapse:collapse;font-size:14px}th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left}th{color:var(--mut);font-weight:500}
+.scroll{overflow-x:auto}.ev-forte{color:var(--neon)}.ev-fraca{color:var(--btc)}.ev-nenhuma{color:var(--mut)}
 footer{color:var(--mut);font-size:12px;margin-top:18px;text-align:center}
 @media(max-width:860px){.hero,.grid{grid-template-columns:minmax(0,1fr)}.chart{height:260px}}
 </style>
@@ -84,6 +89,18 @@ footer{color:var(--mut);font-size:12px;margin-top:18px;text-align:center}
     <h2>Operações</h2>
     <div class="trades" id="ops"></div>
   </div>
+</section>
+<section class="card" style="margin-top:14px">
+  <h2>Estratégias geradas por máquina · ao vivo lado a lado (R$ 1.000 fictícios cada)</h2>
+  <div class="lab" id="mlinfo">esperando a pesquisa terminar…</div>
+  <div class="leg" id="mlleg" style="margin-top:10px"></div>
+  <div class="chart" style="height:280px"><canvas id="cv2"></canvas></div>
+  <div class="mlgrid" id="mlcards"></div>
+</section>
+<section class="card" style="margin-top:14px">
+  <h2>Evidência fora da amostra (dados reais, custos incluídos)</h2>
+  <div class="scroll"><table id="rank"></table></div>
+  <div class="lab" style="margin-top:8px">Sharpe deflacionado: chance de o ganho ser real descontando quantas estratégias foram testadas. Só conta como evidência acima de 0,95.</div>
 </section>
 <footer>Simulação: nenhum dinheiro real, nenhuma chave, nenhuma ordem enviada. Atualiza sozinho a cada minuto.</footer>
 </main>
@@ -146,7 +163,42 @@ function render(d) {
   $("dot").className = "dot" + (age > 15 ? " old" : "");
 }
 
+const ML_SRC = `https://raw.githubusercontent.com/${REPO}/painel-ml/ml.json`;
+const COLORS = ["#39ffb6", "#ff4fd8", "#4fc3ff", "#ffe14f", "#ff8a4f"];
+let chart2;
+function renderML(m) {
+  if (m.ranking && m.ranking.length) {
+    $("mlinfo").textContent = `${m.variantes_testadas} variantes testadas fora da amostra (${m.periodo_teste}). No mesmo período: BTC ${pct(m.segurar_no_teste?.BTC ?? 0)}, SOL ${pct(m.segurar_no_teste?.SOL ?? 0)}. As 3 com melhor evidência rodam ao vivo abaixo.`;
+    $("rank").innerHTML = "<tr><th>estratégia</th><th>retorno no teste</th><th>pior queda</th><th>Sharpe deflacionado</th><th>evidência</th></tr>" +
+      m.ranking.map(r => `<tr><td>${esc(r.nome)}</td><td class="${r.retorno >= 0 ? "up" : "down"}">${pct(r.retorno)}</td><td>${pct(r.max_drawdown)}</td><td>${Number(r.sharpe_deflacionado).toFixed(2).replace(".", ",")}</td><td class="ev-${esc(r.evidencia)}">${esc(r.evidencia)}</td></tr>`).join("");
+  }
+  const E = m.estrategias || [];
+  if (!E.length) return;
+  $("mlleg").innerHTML = E.map((e, k) => `<span style="--c:${COLORS[k % 5]}">${esc(e.nome)}</span>`).join("");
+  $("mlcards").innerHTML = E.map((e, k) => {
+    const pos = [["caixa", e.caixa_brl], ...Object.entries(e.posicoes || {})].filter(x => x[1] > 0.5).map(([a, v]) => `${esc(a)} ${brl(v)}`).join(" · ");
+    const ops = (e.operacoes || []).slice(0, 4).map(t => `<div class="lab">${hm(t.ts)} ${t.lado === "buy" ? "comprou" : "vendeu"} ${esc(t.ativo)} ${brl(t.brl)}</div>`).join("");
+    return `<div class="card"><div class="row" style="border:0;padding:0"><b style="color:${COLORS[k % 5]}">${esc(e.nome)}</b><b class="${e.retorno >= 0 ? "up" : "down"}">${pct(e.retorno)}</b></div>
+      <div class="formula">${esc(e.modelo)}</div><div>${brl(e.patrimonio_brl)}</div><div class="lab">${pos || "—"}</div>
+      <div class="lab">evidência fora da amostra: ${esc(e.evidencia?.evidencia ?? "—")}</div>${ops}</div>`;
+  }).join("");
+  const sets = E.map((e, k) => ({label: e.nome, data: e.serie.map(r => ({x: Date.parse(r[0] + (r[0].includes("+") ? "" : "Z")), y: r[1]})),
+    borderColor: COLORS[k % 5], borderWidth: 2, pointRadius: 0, tension: .25}));
+  needChart().then(() => {
+    if (chart2) { chart2.data.datasets = sets; chart2.update("none"); return; }
+    chart2 = new Chart($("cv2"), {type: "line", data: {datasets: sets}, options: {responsive: true, maintainAspectRatio: false, animation: false,
+      parsing: true, interaction: {mode: "nearest", intersect: false}, plugins: {legend: {display: false},
+      tooltip: {callbacks: {title: c => hm(new Date(c[0].parsed.x).toISOString()), label: c => " " + c.dataset.label + ": " + brl(c.parsed.y)}}},
+      scales: {x: {type: "linear", ticks: {color: "#8d89a6", maxTicksLimit: 8, callback: v => hm(new Date(v).toISOString())}, grid: {display: false}},
+               y: {ticks: {color: "#8d89a6", callback: v => "R$ " + v}, grid: {color: "#1f1b2e"}}}}});
+  }).catch(() => {});
+}
+async function loadML() {
+  try { const r = await fetch(ML_SRC + "?t=" + Date.now(), {cache: "no-store"}); if (r.ok) renderML(await r.json()); } catch (e) {}
+}
+
 async function load() {
+  loadML();
   for (const u of SRC) {
     try {
       const r = await fetch(u + "?t=" + Date.now(), {cache: "no-store"});
