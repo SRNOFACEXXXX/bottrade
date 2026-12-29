@@ -1,0 +1,16 @@
+# segredos — nunca commitar
+.env
+.env.*
+!.env.example
+*.keypair.json
+id.json
+keypair*.json
+# estado e dados locais
+state/
+data_cache/
+reports/
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+*.egg-info/

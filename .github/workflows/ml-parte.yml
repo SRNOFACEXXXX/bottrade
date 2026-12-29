@@ -1,0 +1,59 @@
+# Uma parte (até ~5h40) da simulação ao vivo das estratégias de máquina. Chamada por sim-ml.yml.
+name: ml-parte
+on:
+  workflow_call:
+    inputs:
+      deadline: {type: string, required: true}
+      part: {type: string, required: true}
+      prev: {type: string, default: ""}
+      brl: {type: string, default: "0"}
+permissions:
+  contents: write
+jobs:
+  simular:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - if: inputs.prev != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ml-estado-${{ inputs.prev }}
+          path: state
+      - uses: actions/download-artifact@v4
+        with:
+          name: ml-pesquisa
+          path: reports
+      - name: Estratégias de máquina ao vivo (sem chave, sem ordem real)
+        env:
+          DEADLINE: ${{ inputs.deadline }}
+          BRL: ${{ inputs.brl }}
+        run: |
+          END=$(python -c "import os,datetime as d;u=d.datetime.fromisoformat(os.environ['DEADLINE']);n=d.datetime.now(d.timezone.utc)+d.timedelta(minutes=335);print(min(u,n).isoformat())")
+          git config --global user.name "bottrade-painel"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch -q origin painel-ml && git worktree add -q /tmp/painel origin/painel-ml
+          publish() { [ -f state/ml/painel-ml.json ] || return 0; cp state/ml/painel-ml.json /tmp/painel/ml.json
+            (cd /tmp/painel && git add ml.json && git commit -qm "ml $(date -u +%H:%M)" && git push -q origin HEAD:painel-ml) || true; }
+          ( while sleep 240; do publish; done ) & PUB=$!
+          python -m bottrade -c sim.toml ml-session --until "$END" --brl "$BRL" --top 3 --pesquisa reports/pesquisa.json || true
+          kill $PUB; publish
+      - name: Relatório parcial
+        if: always()
+        run: |
+          python - >> "$GITHUB_STEP_SUMMARY" <<'PY' || true
+          import json
+          d = json.load(open("state/ml/painel-ml.json"))
+          for e in d["estrategias"]:
+              print("-", e["nome"], format(e["retorno"], "+.2%"))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ml-estado-${{ inputs.part }}
+          path: state/
+          retention-days: 30

@@ -1,0 +1,44 @@
+# Copie para config.toml e ajuste. Toda mudança aqui muda o código de aprovação:
+# o modo real só roda depois de `bottrade plan` + `bottrade approve <código>` com este config.
+
+# symbols = ["BTC", "ETH", "SOL", "LINK"]  # vazio = universo inteiro (ver bottrade/universe.py)
+data_source = "kraken"     # backtest. No modo real por corretora use "exchange" (dados da própria corretora)
+
+[strategy]
+core_weight = 0.4          # fatia em BTC/ETH quando estão em tendência
+rebalance_days = 7
+top_sectors = 2
+tokens_per_sector = 2
+target_vol = 0.60
+use_macro = true
+
+[risk]
+max_position_weight = 0.30
+daily_loss_limit = 0.06    # 6% no dia -> sem compras até amanhã
+max_drawdown = 0.30        # 30% abaixo do pico -> vende tudo e para. Aceita perder mais? suba (máx 1.0)
+stop_min_pct = 0.08
+stop_max_pct = 0.25
+
+[costs]                    # corretora: 10/10. Jupiter on-chain: fee_bps = 30, slippage_bps = 30
+fee_bps = 10
+slippage_bps = 10
+
+[live]
+enabled = false            # trava 1 (as outras: BOTTRADE_LIVE=1 e aprovação)
+execution = "exchange"     # "exchange" (padrão) ou "jupiter"
+max_trade_usd = 200
+max_trades_per_day = 40
+max_price_deviation_pct = 2.5
+poll_seconds = 300
+
+[exchange]
+id = "binance"             # qualquer corretora do ccxt: bybit, okx, kraken, mercado...
+quote = "USDT"
+sandbox = false            # true = testnet da corretora (dinheiro de mentira) para validar tudo
+max_spread_pct = 0.5
+max_slippage_pct = 0.6
+
+[jupiter]
+slippage_bps = 80
+max_price_impact_pct = 1.0
+sol_fee_reserve = 0.05

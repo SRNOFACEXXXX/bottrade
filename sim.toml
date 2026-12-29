@@ -1,0 +1,7 @@
+# Config da simulação de 24h no GitHub Actions (servidores nos EUA: Binance bloqueia, Kraken não).
+data_source = "kraken"
+state_dir = "state"
+
+[exchange]
+id = "kraken"
+quote = "USD"
