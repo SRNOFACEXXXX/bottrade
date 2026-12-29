@@ -1,0 +1,66 @@
+# Simulação de 24h ininterruptas com dinheiro fictício e preços reais ao vivo (Kraken + FRED).
+# Começa com R$ 1.000 em SOL ao preço do momento; o bot decide sozinho como no modo real.
+# Dispara com push no branch sim-24h. Nenhuma chave, nenhuma ordem real.
+name: simulacao-24h
+on:
+  push:
+    branches: [sim-24h, sim-teste]   # sim-teste = ensaio de 10 minutos
+permissions:
+  contents: read
+concurrency:
+  group: sim-24h
+  cancel-in-progress: false
+jobs:
+  inicio:
+    runs-on: ubuntu-latest
+    outputs:
+      deadline: ${{ steps.d.outputs.deadline }}
+    steps:
+      - id: d
+        env:
+          DUR: ${{ github.ref_name == 'sim-teste' && '10 minutes' || '24 hours' }}
+        run: echo "deadline=$(date -u -d "+$DUR" +%Y-%m-%dT%H:%M:%S+00:00)" >> "$GITHUB_OUTPUT"
+  p1:
+    needs: inicio
+    uses: ./.github/workflows/sim-parte.yml
+    with: {deadline: "${{ needs.inicio.outputs.deadline }}", part: "1", brl: "1000"}
+  p2:
+    needs: [inicio, p1]
+    if: always() && needs.p1.result != 'skipped'
+    uses: ./.github/workflows/sim-parte.yml
+    with: {deadline: "${{ needs.inicio.outputs.deadline }}", part: "2", prev: "1"}
+  p3:
+    needs: [inicio, p2]
+    if: always() && needs.p2.result != 'skipped'
+    uses: ./.github/workflows/sim-parte.yml
+    with: {deadline: "${{ needs.inicio.outputs.deadline }}", part: "3", prev: "2"}
+  p4:
+    needs: [inicio, p3]
+    if: always() && needs.p3.result != 'skipped'
+    uses: ./.github/workflows/sim-parte.yml
+    with: {deadline: "${{ needs.inicio.outputs.deadline }}", part: "4", prev: "3"}
+  p5:
+    needs: [inicio, p4]
+    if: always() && needs.p4.result != 'skipped'
+    uses: ./.github/workflows/sim-parte.yml
+    with: {deadline: "${{ needs.inicio.outputs.deadline }}", part: "5", prev: "4"}
+  relatorio:
+    needs: p5
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - uses: actions/download-artifact@v4
+        with:
+          name: sim-estado-5
+          path: state
+      - run: python -m bottrade -c sim.toml report | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sim-relatorio
+          path: state/
+          retention-days: 90

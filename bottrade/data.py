@@ -91,12 +91,19 @@ def fred_series(series_id: str) -> pd.Series:
     return s.dropna()
 
 
-def load_macro(lag_days: int = 2) -> pd.DataFrame | None:
+_MACRO_CACHE: dict = {}
+
+
+def load_macro(lag_days: int = 2, ttl_s: float = 6 * 3600) -> pd.DataFrame | None:
     """Dólar amplo (DTWEXBGS) e juros 10 anos (DGS10). Defasado p/ não usar dado que ainda não saiu."""
+    hit = _MACRO_CACHE.get(lag_days)
+    if hit and time.time() - hit[0] < ttl_s:
+        return hit[1]
     try:
         m = pd.DataFrame({"dollar": fred_series("DTWEXBGS"), "us10y": fred_series("DGS10")})
         m = m.asfreq("D").ffill()
         m.index = m.index + pd.Timedelta(days=lag_days)
+        _MACRO_CACHE[lag_days] = (time.time(), m)
         return m
     except Exception as e:  # macro é opcional: sem ela o filtro fica neutro
         log.warning("macro indisponível (%s); seguindo sem filtro macro", e)

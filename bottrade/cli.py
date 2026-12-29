@@ -174,6 +174,28 @@ def cmd_check(cfg, args) -> int:
     return 0 if ok else 1
 
 
+def cmd_session(cfg, args) -> int:
+    from datetime import datetime, timezone
+
+    from . import session
+    from .trader import make_paper
+    t = make_paper(cfg, 0.0)
+    if args.brl and not (Path(cfg.state_dir) / "paper-seed.json").exists():
+        print(json.dumps(session.seed_with_brl(t, args.brl), indent=2))
+    deadline = datetime.fromisoformat(args.until).astimezone(timezone.utc)
+    n = session.run_until(t, deadline, args.period)
+    print(f"{n} ciclos até {deadline.isoformat()}")
+    return 0
+
+
+def cmd_report(cfg, args) -> int:
+    from . import session
+    txt = session.report(cfg.state_dir)
+    (Path(cfg.state_dir) / "relatorio.md").write_text(txt)
+    print(txt)
+    return 0
+
+
 def cmd_status(cfg, args) -> int:
     d = Path(cfg.state_dir)
     for mode in ("paper", "live"):
@@ -217,6 +239,11 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--once", action="store_true")
     sub.add_parser("status")
     sub.add_parser("check", help="verifica tudo antes do modo real (não envia ordens)")
+    sp = sub.add_parser("session", help="simulação contínua com preços reais até um horário")
+    sp.add_argument("--until", required=True, help="ISO 8601, ex.: 2026-12-30T20:00:00+00:00")
+    sp.add_argument("--brl", type=float, default=0.0, help="começa com este valor em R$ convertido em SOL")
+    sp.add_argument("--period", type=int, default=300)
+    sub.add_parser("report", help="relatório da sessão de simulação")
     sp = sub.add_parser("reset-halt")
     sp.add_argument("--mode", choices=["paper", "live"], default="live")
     args = ap.parse_args(argv)
@@ -224,4 +251,5 @@ def main(argv: list[str] | None = None) -> int:
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = load(args.config)
     return {"backtest": cmd_backtest, "plan": cmd_plan, "approve": cmd_approve, "paper": cmd_paper,
-            "live": cmd_live, "status": cmd_status, "check": cmd_check, "analise": cmd_analise, "reset-halt": cmd_reset_halt}[args.cmd](cfg, args)
+            "live": cmd_live, "status": cmd_status, "check": cmd_check, "analise": cmd_analise,
+            "session": cmd_session, "report": cmd_report, "reset-halt": cmd_reset_halt}[args.cmd](cfg, args)

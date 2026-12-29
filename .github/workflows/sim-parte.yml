@@ -1,0 +1,43 @@
+# Uma parte (até ~5h40) da simulação contínua. Chamada em sequência por sim-24h.yml.
+name: sim-parte
+on:
+  workflow_call:
+    inputs:
+      deadline: {type: string, required: true}
+      part: {type: string, required: true}
+      prev: {type: string, default: ""}
+      brl: {type: string, default: "0"}
+permissions:
+  contents: read
+jobs:
+  simular:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - if: inputs.prev != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: sim-estado-${{ inputs.prev }}
+          path: state
+      - name: Simular com preços reais (sem chave, sem ordem real)
+        env:
+          DEADLINE: ${{ inputs.deadline }}
+          BRL: ${{ inputs.brl }}
+        run: |
+          END=$(python -c "import os,datetime as d;u=d.datetime.fromisoformat(os.environ['DEADLINE']);n=d.datetime.now(d.timezone.utc)+d.timedelta(minutes=335);print(min(u,n).isoformat())")
+          PERIOD=300; [ "${{ github.ref_name }}" = "sim-teste" ] && PERIOD=60
+          python -m bottrade -c sim.toml session --until "$END" --brl "$BRL" --period "$PERIOD"
+      - name: Relatório parcial
+        if: always()
+        run: python -m bottrade -c sim.toml report >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sim-estado-${{ inputs.part }}
+          path: state/
+          retention-days: 30
