@@ -188,6 +188,50 @@ def cmd_session(cfg, args) -> int:
     return 0
 
 
+def cmd_pesquisa(cfg, args) -> int:
+    from . import ml
+    md = _market(cfg, args)
+    res = ml.research(md, cfg)
+    rep = Path(args.out)
+    rep.mkdir(parents=True, exist_ok=True)
+    (rep / "pesquisa.json").write_text(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+    print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+    return 0
+
+
+def cmd_ml_session(cfg, args) -> int:
+    """Roda as N melhores estratégias de máquina lado a lado, cada uma com R$ fictícios, preços reais."""
+    import copy
+    from datetime import datetime, timezone
+
+    from . import ml, session
+    from .exchange import ExchangePrices, make_client
+    from .portfolio import SimBroker
+    from .trader import Trader
+    ev = json.loads(Path(args.pesquisa).read_text())
+    names = [r["nome"] for r in ev["ranking"] if r["nome"] in {v.name for v in ml.variants(["BTC"])}][: args.top]
+    client = make_client(cfg.exchange, with_keys=False)
+    client.load_markets()
+    prices = ExchangePrices(client, cfg.exchange.quote)
+    traders = {}
+    for name in names:
+        c = copy.deepcopy(cfg)
+        c.state_dir = str(Path(cfg.state_dir) / "ml" / name)
+        tr = [a.symbol for a in tradable(c.symbols)]
+        st = ml.build(name, tr)
+        c.strategy.rebalance_days = st.rebalance_days
+        t = Trader(c, SimBroker(c.costs), prices, "paper", 0.0, data_client=client, strategy=st)
+        if args.brl and not (t.dir / "paper-seed.json").exists():
+            session.seed_with_brl(t, args.brl)
+        traders[name] = t
+    out = Path(cfg.state_dir) / "ml" / "painel-ml.json"
+    deadline = datetime.fromisoformat(args.until).astimezone(timezone.utc)
+    n = session.run_many(list(traders.values()), deadline, args.period, panel=True,
+                         after=lambda: session.combine_ml_panel(traders, ev, out))
+    print(f"{n} ciclos ({', '.join(names)}) até {deadline.isoformat()}")
+    return 0
+
+
 def cmd_report(cfg, args) -> int:
     from . import session
     txt = session.report(cfg.state_dir)
@@ -245,6 +289,16 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--period", type=int, default=300)
     sp.add_argument("--panel", action="store_true", help="grava state/painel.json a cada ciclo")
     sub.add_parser("report", help="relatório da sessão de simulação")
+    sp = sub.add_parser("pesquisa", help="testa as estratégias de máquina fora da amostra")
+    sp.add_argument("--synthetic", action="store_true")
+    sp.add_argument("--seed", type=int, default=7)
+    sp.add_argument("--out", default="reports")
+    sp = sub.add_parser("ml-session", help="simulação ao vivo das melhores estratégias de máquina")
+    sp.add_argument("--until", required=True)
+    sp.add_argument("--brl", type=float, default=0.0)
+    sp.add_argument("--top", type=int, default=3)
+    sp.add_argument("--pesquisa", default="reports/pesquisa.json")
+    sp.add_argument("--period", type=int, default=300)
     sp = sub.add_parser("reset-halt")
     sp.add_argument("--mode", choices=["paper", "live"], default="live")
     args = ap.parse_args(argv)
@@ -253,4 +307,4 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load(args.config)
     return {"backtest": cmd_backtest, "plan": cmd_plan, "approve": cmd_approve, "paper": cmd_paper,
             "live": cmd_live, "status": cmd_status, "check": cmd_check, "analise": cmd_analise,
-            "session": cmd_session, "report": cmd_report, "reset-halt": cmd_reset_halt}[args.cmd](cfg, args)
+            "session": cmd_session, "report": cmd_report, "pesquisa": cmd_pesquisa, "ml-session": cmd_ml_session, "reset-halt": cmd_reset_halt}[args.cmd](cfg, args)

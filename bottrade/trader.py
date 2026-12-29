@@ -32,13 +32,15 @@ def _write_atomic(path: Path, obj) -> None:
 
 
 class Trader:
-    def __init__(self, cfg: Config, broker, prices, mode: str, capital: float = 1000.0, data_client=None):
+    def __init__(self, cfg: Config, broker, prices, mode: str, capital: float = 1000.0, data_client=None,
+                 strategy=None, state_name: str | None = None):
         self.cfg, self.broker, self.prices, self.mode = cfg, broker, prices, mode
         self.data_client = data_client
         self.dir = Path(cfg.state_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
         os.chmod(self.dir, 0o700)
-        self.state_path = self.dir / f"{mode}.json"
+        self.name = state_name or mode
+        self.state_path = self.dir / f"{self.name}.json"
         self.tokens = {t.symbol: t for t in tradable(cfg.symbols)}
         if hasattr(broker, "tokens"):
             self.tokens = {s: t for s, t in self.tokens.items() if s in broker.tokens}
@@ -48,7 +50,7 @@ class Trader:
         self.risk = RiskManager(cfg.risk, RiskState(**st["risk"]) if "risk" in st else None)
         self.last_rebalance = st.get("last_rebalance", "")
         self.last_regime = st.get("last_regime")
-        self.strat = SectorMomentum(cfg.strategy, list(self.tokens))
+        self.strat = strategy or SectorMomentum(cfg.strategy, list(self.tokens))
 
     def save(self) -> None:
         _write_atomic(self.state_path, {
@@ -57,11 +59,11 @@ class Trader:
             "last_regime": self.last_regime, "updated": datetime.now(timezone.utc).isoformat()})
 
     def _log_fill(self, f, why: str) -> None:
-        with open(self.dir / f"{self.mode}-trades.jsonl", "a") as fh:
+        with open(self.dir / f"{self.name}-trades.jsonl", "a") as fh:
             fh.write(json.dumps({"ts": datetime.now(timezone.utc).isoformat(), "ativo": f.order.symbol,
                                  "lado": f.order.side, "motivo": why, "preco": f.price,
                                  "unidades": f.units, "usd": f.usd, "taxa": f.fee_usd}) + "\n")
-        log.info("%s %s %s %.4f @ %.6f (%s)", self.mode, f.order.side, f.order.symbol, f.units, f.price, why)
+        log.info("%s %s %s %.4f @ %.6f (%s)", self.name, f.order.side, f.order.symbol, f.units, f.price, why)
 
     def _exec(self, order: Order, px: float, why: str, adv=None, stop=None) -> None:
         try:

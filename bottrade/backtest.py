@@ -33,14 +33,15 @@ def _row(df: pd.DataFrame, i: int) -> dict[str, float]:
     return {k: float(v) for k, v in r.items() if v == v}
 
 
-def run(md: MarketData, cfg: Config, capital: float = 1000.0, start: int | None = None) -> Result:
+def run(md: MarketData, cfg: Config, capital: float = 1000.0, start: int | None = None, strategy=None) -> Result:
     tradable = [s for s in md.symbols if not cfg.symbols or s in cfg.symbols]
-    strat = SectorMomentum(cfg.strategy, tradable)
+    strat = strategy or SectorMomentum(cfg.strategy, tradable)
     strat.prepare(md)
     risk = RiskManager(cfg.risk)
     broker = SimBroker(cfg.costs)
     pf = Portfolio(cash=capital)
-    warm = start if start is not None else max(max(cfg.strategy.lookbacks), cfg.strategy.btc_sma) + 1
+    warm = start if start is not None else max(max(cfg.strategy.lookbacks), cfg.strategy.btc_sma,
+                                               getattr(strat, "warmup", 0)) + 1
     idx = md.index
     pending: dict[str, float] | None = None
     last_px: dict[str, float] = {}

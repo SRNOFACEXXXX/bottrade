@@ -1,0 +1,60 @@
+# Estratégias geradas por máquina: pesquisa fora da amostra com dados reais e, em seguida,
+# as 3 melhores rodando ao vivo com R$ 1.000 fictícios cada, até o fim da simulação de 24h.
+name: simulacao-ml
+on:
+  push:
+    branches: [sim-ml]
+permissions:
+  contents: write
+concurrency:
+  group: sim-ml
+  cancel-in-progress: false
+env:
+  FIM: "2026-12-30T20:14:00+00:00"   # mesmo fim da simulação de 24h
+jobs:
+  pesquisa:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      deadline: ${{ steps.d.outputs.deadline }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - id: d
+        run: echo "deadline=$FIM" >> "$GITHUB_OUTPUT"
+      - name: Pesquisa fora da amostra (walk-forward, custos, Sharpe deflacionado)
+        run: |
+          python -m bottrade -c sim.toml pesquisa --out reports | tee reports.log
+          { echo '```json'; cat reports/pesquisa.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ml-pesquisa
+          path: reports/pesquisa.json
+          retention-days: 90
+  p1:
+    needs: pesquisa
+    uses: ./.github/workflows/ml-parte.yml
+    with: {deadline: "${{ needs.pesquisa.outputs.deadline }}", part: "1", brl: "1000"}
+  p2:
+    needs: [pesquisa, p1]
+    if: always() && needs.p1.result != 'skipped'
+    uses: ./.github/workflows/ml-parte.yml
+    with: {deadline: "${{ needs.pesquisa.outputs.deadline }}", part: "2", prev: "1"}
+  p3:
+    needs: [pesquisa, p2]
+    if: always() && needs.p2.result != 'skipped'
+    uses: ./.github/workflows/ml-parte.yml
+    with: {deadline: "${{ needs.pesquisa.outputs.deadline }}", part: "3", prev: "2"}
+  p4:
+    needs: [pesquisa, p3]
+    if: always() && needs.p3.result != 'skipped'
+    uses: ./.github/workflows/ml-parte.yml
+    with: {deadline: "${{ needs.pesquisa.outputs.deadline }}", part: "4", prev: "3"}
+  p5:
+    needs: [pesquisa, p4]
+    if: always() && needs.p4.result != 'skipped'
+    uses: ./.github/workflows/ml-parte.yml
+    with: {deadline: "${{ needs.pesquisa.outputs.deadline }}", part: "5", prev: "4"}

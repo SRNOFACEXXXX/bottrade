@@ -88,33 +88,70 @@ def write_panel(trader, deadline: datetime) -> None:
     tmp.replace(d / "painel.json")
 
 
-def run_until(trader, deadline: datetime, period_s: int, panel: bool = False) -> int:
+def record_cycle(trader, deadline: datetime, panel: bool = False) -> bool:
+    """Um ciclo: decide/opera (simulado), grava a linha de patrimônio e, se pedido, o painel."""
     path = trader.dir / "paper-equity.csv"
-    new = not path.exists()
     seed = json.loads((trader.dir / "paper-seed.json").read_text())
+    try:
+        out = trader.run_once()
+        ref = trader.prices.get(["SOL", "BTC"])
+        new = not path.exists()
+        with open(path, "a", newline="") as f:
+            w = csv.DictWriter(f, EQ_FIELDS)
+            if new:
+                w.writeheader()
+            w.writerow({"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        "patrimonio_usd": out["patrimonio_usd"], "caixa_usd": out["caixa_usdc"],
+                        "posicoes": json.dumps(out["posicoes"]), "regime": out["regime"],
+                        "parado": out["parado"], "SOL": ref.get("SOL"), "BTC": ref.get("BTC"),
+                        "usd_brl": seed["usd_brl"]})
+        if panel:
+            write_panel(trader, deadline)
+        return True
+    except Exception as e:  # um ciclo ruim (API fora) não derruba a sessão
+        log.exception("ciclo de %s falhou: %s", trader.dir, e)
+        return False
+
+
+def run_until(trader, deadline: datetime, period_s: int, panel: bool = False) -> int:
+    return run_many([trader], deadline, period_s, panel)
+
+
+def run_many(traders: list, deadline: datetime, period_s: int, panel: bool = False, after=None) -> int:
     n = 0
     while datetime.now(timezone.utc) < deadline:
         t0 = time.time()
-        try:
-            out = trader.run_once()
-            ref = trader.prices.get(["SOL", "BTC"])
-            with open(path, "a", newline="") as f:
-                w = csv.DictWriter(f, EQ_FIELDS)
-                if new:
-                    w.writeheader()
-                    new = False
-                w.writerow({"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                            "patrimonio_usd": out["patrimonio_usd"], "caixa_usd": out["caixa_usdc"],
-                            "posicoes": json.dumps(out["posicoes"]), "regime": out["regime"],
-                            "parado": out["parado"], "SOL": ref.get("SOL"), "BTC": ref.get("BTC"),
-                            "usd_brl": seed["usd_brl"]})
-            n += 1
-            if panel:
-                write_panel(trader, deadline)
-        except Exception as e:  # um ciclo ruim (API fora) não derruba a sessão
-            log.exception("ciclo falhou: %s", e)
+        for t in traders:
+            n += record_cycle(t, deadline, panel)
+        if after:
+            try:
+                after()
+            except Exception as e:
+                log.exception("pós-ciclo falhou: %s", e)
         time.sleep(max(5.0, period_s - (time.time() - t0)))
     return n
+
+
+def combine_ml_panel(traders: dict, evidence: dict, out_path: Path) -> None:
+    """Junta os painéis de cada estratégia num arquivo só, com a evidência fora da amostra."""
+    ev = {r["nome"]: r for r in evidence.get("ranking", [])}
+    items = []
+    for name, t in traders.items():
+        p = t.dir / "painel.json"
+        if not p.exists():
+            continue
+        d = json.loads(p.read_text())
+        items.append({"nome": name, "modelo": t.strat.describe() if hasattr(t.strat, "describe") else "",
+                      "evidencia": ev.get(name, {}), "patrimonio_brl": d["patrimonio_brl"], "retorno": d["retorno"],
+                      "serie": [[r[0], r[1]] for r in d["serie"]], "posicoes": d["posicoes"],
+                      "caixa_brl": d["caixa_brl"], "operacoes": d["operacoes"][:12], "leitura": d.get("leitura"),
+                      "atualizado": d["atualizado"]})
+    out = {"atualizado": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+           "periodo_teste": evidence.get("periodo_fora_da_amostra"), "variantes_testadas": evidence.get("variantes_testadas"),
+           "segurar_no_teste": evidence.get("segurar"), "ranking": evidence.get("ranking", []), "estrategias": items}
+    tmp = out_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":"), default=str))
+    tmp.replace(out_path)
 
 
 def report(state_dir: str) -> str:
