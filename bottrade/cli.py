@@ -232,6 +232,72 @@ def cmd_ml_session(cfg, args) -> int:
     return 0
 
 
+def cmd_deriv_pesquisa(cfg, args) -> int:
+    from . import deriv
+    md = _market(cfg, args)
+    res = deriv.research(md, extra_trials=args.extra_trials)
+    rep = Path(args.out)
+    rep.mkdir(parents=True, exist_ok=True)
+    (rep / "deriv-pesquisa.json").write_text(json.dumps(res, ensure_ascii=False, default=str))
+    res.pop("_curvas", None)
+    print(json.dumps(res, indent=2, ensure_ascii=False, default=str))
+    return 0
+
+
+def cmd_deriv_session(cfg, args) -> int:
+    """As melhores estratégias de alavancagem/DeFi ao vivo, cada uma com R$ fictícios."""
+    import time as _t
+    from datetime import datetime, timezone
+
+    from . import deriv, deriv_live, session
+    ev = json.loads(Path(args.pesquisa).read_text())
+    kws = dict(deriv.variants())
+    fams, names = set(), []
+    for r in ev["ranking"]:  # uma por família, na ordem da evidência
+        f = r["nome"].rsplit("_", 1)[0]
+        if r["nome"] in kws and f not in fams and not r.get("liquidada"):
+            fams.add(f)
+            names.append(r["nome"])
+    names = names[: args.top]
+    st_dir = Path(cfg.state_dir) / "deriv"
+    st_dir.mkdir(parents=True, exist_ok=True)
+    seed = st_dir / "seed.json"
+    if not seed.exists():
+        usd, brl = session.sol_brl_usd()
+        seed.write_text(json.dumps({"usd_brl": brl / usd}))
+    fx = json.loads(seed.read_text())["usd_brl"]
+    bots = [deriv_live.DerivPaper(nm, kws[nm], st_dir, args.brl or 1000.0, fx) for nm in names]
+    evmap = {r["nome"]: r for r in ev["ranking"]}
+    deadline = datetime.fromisoformat(args.until).astimezone(timezone.utc)
+    cache: dict = {}
+    while datetime.now(timezone.utc) < deadline:
+        t0 = _t.time()
+        try:
+            if cache.get("day") != datetime.now(timezone.utc).date():
+                md = data.load_market(tradable(cfg.symbols), cfg.data_source, with_macro=False)
+                sig = deriv.signals(md, md.index).iloc[-1]
+                fund7 = {c: float(deriv.hl_funding(c, 10).iloc[-8:-1].mean() * 365) for c in deriv.COINS}
+                try:
+                    apy = float(deriv.aave_usdc_apy().iloc[-1])
+                except Exception:
+                    apy = cache.get("apy", 0.0)
+                cache = {"day": datetime.now(timezone.utc).date(), "sig": {"bear": bool(sig["bear"]), "conv": float(sig["conv"])},
+                         "fund7": fund7, "apy": apy}
+            now = deriv_live.hl_now()
+            for b in bots:
+                b.cycle(now, cache["sig"], cache["fund7"], cache["apy"])
+            out = {"atualizado": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                   "periodo_teste": ev.get("fora_da_amostra"), "variantes_testadas": ev.get("variantes_testadas"),
+                   "segurar_no_teste": {"BTC": ev.get("btc_fora_da_amostra")}, "juros_usdc_agora": cache["apy"],
+                   "funding_7d": cache["fund7"], "ranking": ev["ranking"],
+                   "estrategias": [b.panel(evmap.get(b.name, {})) for b in bots]}
+            (st_dir / "painel-deriv.json").write_text(json.dumps(out, ensure_ascii=False, default=str))
+        except Exception as e:
+            logging.exception("ciclo falhou: %s", e)
+        _t.sleep(max(5.0, args.period - (_t.time() - t0)))
+    return 0
+
+
 def cmd_report(cfg, args) -> int:
     from . import session
     txt = session.report(cfg.state_dir)
@@ -299,6 +365,17 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--top", type=int, default=3)
     sp.add_argument("--pesquisa", default="reports/pesquisa.json")
     sp.add_argument("--period", type=int, default=300)
+    sp = sub.add_parser("deriv-pesquisa", help="testa alavancagem/DeFi com dados reais de perpétuos e juros")
+    sp.add_argument("--synthetic", action="store_true")
+    sp.add_argument("--seed", type=int, default=7)
+    sp.add_argument("--out", default="reports")
+    sp.add_argument("--extra-trials", type=int, default=8, help="tentativas anteriores contadas no Sharpe deflacionado")
+    sp = sub.add_parser("deriv-session", help="simulação ao vivo das melhores estratégias de alavancagem/DeFi")
+    sp.add_argument("--until", required=True)
+    sp.add_argument("--brl", type=float, default=1000.0)
+    sp.add_argument("--top", type=int, default=3)
+    sp.add_argument("--pesquisa", default="reports/deriv-pesquisa.json")
+    sp.add_argument("--period", type=int, default=300)
     sp = sub.add_parser("reset-halt")
     sp.add_argument("--mode", choices=["paper", "live"], default="live")
     args = ap.parse_args(argv)
@@ -307,4 +384,5 @@ def main(argv: list[str] | None = None) -> int:
     cfg = load(args.config)
     return {"backtest": cmd_backtest, "plan": cmd_plan, "approve": cmd_approve, "paper": cmd_paper,
             "live": cmd_live, "status": cmd_status, "check": cmd_check, "analise": cmd_analise,
-            "session": cmd_session, "report": cmd_report, "pesquisa": cmd_pesquisa, "ml-session": cmd_ml_session, "reset-halt": cmd_reset_halt}[args.cmd](cfg, args)
+            "session": cmd_session, "report": cmd_report, "pesquisa": cmd_pesquisa, "ml-session": cmd_ml_session,
+            "deriv-pesquisa": cmd_deriv_pesquisa, "deriv-session": cmd_deriv_session, "reset-halt": cmd_reset_halt}[args.cmd](cfg, args)

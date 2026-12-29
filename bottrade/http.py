@@ -22,6 +22,8 @@ ALLOWED_HOSTS: set[str] = {
     "lite-api.jup.ag",
     "api.jup.ag",
     "api.mainnet-beta.solana.com",
+    "api.hyperliquid.xyz",
+    "yields.llama.fi",
 }
 MAX_BYTES = 8_000_000
 USER_AGENT = "bottrade/0.1"
@@ -47,7 +49,7 @@ def _check(url: str) -> None:
 
 
 def request(url: str, params: dict | None = None, *, body: dict | None = None,
-            timeout: float = 20, retries: int = 3, headers: dict | None = None) -> bytes:
+            timeout: float = 20, retries: int = 3, headers: dict | None = None, max_bytes: int = MAX_BYTES) -> bytes:
     if params:
         url = f"{url}?{urllib.parse.urlencode(params)}"
     _check(url)
@@ -61,8 +63,8 @@ def request(url: str, params: dict | None = None, *, body: dict | None = None,
         req = urllib.request.Request(url, data=data, headers=hdrs, method="POST" if data else "GET")
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read(MAX_BYTES + 1)
-                if len(raw) > MAX_BYTES:
+                raw = resp.read(max_bytes + 1)
+                if len(raw) > max_bytes:
                     raise HttpError("resposta grande demais")
                 return raw
         except urllib.error.HTTPError as e:
