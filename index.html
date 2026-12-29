@@ -135,7 +135,7 @@ function draw(d) {
     responsive: true, maintainAspectRatio: false, animation: false, interaction: {mode: "index", intersect: false},
     plugins: {legend: {display: false}, tooltip: {callbacks: {label: c => " " + ["bot", "SOL", "BTC"][c.datasetIndex] + ": " + brl(c.parsed.y)}}},
     scales: {x: {ticks: {color: "#8d89a6", maxTicksLimit: 8}, grid: {display: false}},
-             y: {ticks: {color: "#8d89a6", callback: v => "R$ " + v}, grid: {color: "#1f1b2e"}}}}});
+             y: {ticks: {color: "#8d89a6", callback: v => "R$ " + Number(v).toFixed(2).replace(".", ",")}, grid: {color: "#1f1b2e"}}}}});
 }
 
 function render(d) {
@@ -190,7 +190,7 @@ function renderML(m) {
       parsing: true, interaction: {mode: "nearest", intersect: false}, plugins: {legend: {display: false},
       tooltip: {callbacks: {title: c => hm(new Date(c[0].parsed.x).toISOString()), label: c => " " + c.dataset.label + ": " + brl(c.parsed.y)}}},
       scales: {x: {type: "linear", ticks: {color: "#8d89a6", maxTicksLimit: 8, callback: v => hm(new Date(v).toISOString())}, grid: {display: false}},
-               y: {ticks: {color: "#8d89a6", callback: v => "R$ " + v}, grid: {color: "#1f1b2e"}}}}});
+               y: {ticks: {color: "#8d89a6", callback: v => "R$ " + Number(v).toFixed(2).replace(".", ",")}, grid: {color: "#1f1b2e"}}}}});
   }).catch(() => {});
 }
 async function loadML() {
