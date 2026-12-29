@@ -87,7 +87,6 @@ footer{color:var(--mut);font-size:12px;margin-top:18px;text-align:center}
 </section>
 <footer>Simulação: nenhum dinheiro real, nenhuma chave, nenhuma ordem enviada. Atualiza sozinho a cada minuto.</footer>
 </main>
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
 {
 const REPO = "SRNOFACEXXXX/bottrade";
@@ -98,6 +97,12 @@ const pct = v => (v >= 0 ? "+" : "") + (v * 100).toFixed(2).replace(".", ",") + 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const hm = ts => new Date(ts.endsWith("Z") || ts.includes("+") ? ts : ts + "Z").toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"});
 let chart;
+const CHART_SRC = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js";
+let chartReady = null;
+function needChart() {  // carrega o Chart.js sob demanda (funciona também dentro de visualizadores de HTML)
+  if (window.Chart) return Promise.resolve();
+  return chartReady ??= new Promise((ok, no) => { const s = document.createElement("script"); s.src = CHART_SRC; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+}
 
 function line(color, data) {
   return {data, borderColor: color, borderWidth: 2, pointRadius: 0, tension: .25, fill: false};
@@ -121,7 +126,7 @@ function render(d) {
   $("saldo").textContent = brl(d.patrimonio_brl);
   $("ret").textContent = pct(d.retorno) + (up ? " ganhando" : " perdendo");
   $("ret").className = "chg " + (up ? "up" : "down");
-  $("ini").textContent = `Começou com ${brl(d.brl_inicial)} em ${d.sol_unidades.toFixed(3).replace(".", ",")} SOL às ${hm(d.inicio)} · termina às ${hm(d.fim_previsto)}`;
+  $("ini").textContent = `Começou com ${brl(d.brl_inicial)} em ${d.sol_unidades.toFixed(3).replace(".", ",")} SOL às ${hm(d.inicio)} · termina às ${hm(new Date(new Date(d.inicio).getTime() + 864e5).toISOString())}`;
   for (const k of ["sol", "btc"]) { const v = d[k + "_ret"]; $(k).textContent = pct(v); $(k).className = v >= 0 ? "up" : "down"; }
   const r = d.regime;
   $("reg").textContent = d.parado && d.parado !== "não" ? "Parado por risco" : r >= .85 ? "Alta" : r > 0 ? "Misto" : "Baixa";
@@ -135,7 +140,7 @@ function render(d) {
   const tot = pos.reduce((a, x) => a + x[1], 0) || 1;
   $("pos").innerHTML = pos.map(([s, v]) => `<div style="margin-bottom:12px"><div class="row" style="border:0;padding:0"><span>${esc(s)}</span><span>${brl(v)}</span></div><div class="bar"><i style="width:${(v / tot * 100).toFixed(1)}%"></i></div></div>`).join("") || '<div class="lab">sem posições</div>';
   $("ops").innerHTML = (d.operacoes || []).map(t => `<div class="row"><span><b class="${t.lado === "buy" ? "buy" : "sell"}">${t.lado === "buy" ? "Comprou" : "Vendeu"}</b> ${esc(t.ativo)}<br><span class="lab">${hm(t.ts)} · ${esc(t.motivo)}</span></span><span>${brl(t.brl)}</span></div>`).join("") || '<div class="lab">nenhuma operação ainda</div>';
-  draw(d);
+  needChart().then(() => draw(d)).catch(() => {});
   const age = (Date.now() - new Date(d.atualizado + (d.atualizado.includes("+") ? "" : "Z"))) / 60000;
   $("upd").textContent = `atualizado às ${hm(d.atualizado)}` + (age > 1 ? ` · há ${Math.round(age)} min` : "");
   $("dot").className = "dot" + (age > 15 ? " old" : "");
