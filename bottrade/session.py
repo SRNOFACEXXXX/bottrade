@@ -51,7 +51,44 @@ def seed_with_brl(trader, brl: float) -> dict:
     return info
 
 
-def run_until(trader, deadline: datetime, period_s: int) -> int:
+def write_panel(trader, deadline: datetime) -> None:
+    """Resumo compacto para o painel web (state/painel.json). Só números de mercado e da carteira fictícia."""
+    d = trader.dir
+    seed = json.loads((d / "paper-seed.json").read_text())
+    rows = [r for r in csv.DictReader(open(d / "paper-equity.csv")) if r["SOL"] and r["BTC"]]
+    if not rows:
+        return
+    fx, brl0, btc0 = float(seed["usd_brl"]), float(seed["brl"]), float(rows[0]["BTC"])
+    serie = [[r["ts"], round(float(r["patrimonio_usd"]) * fx, 2), round(brl0 * float(r["SOL"]) / seed["sol_usd"], 2),
+              round(brl0 * float(r["BTC"]) / btc0, 2)] for r in rows]
+    trades = []
+    if (d / "paper-trades.jsonl").exists():
+        for line in open(d / "paper-trades.jsonl"):
+            t = json.loads(line)
+            trades.append({"ts": t["ts"][:19], "lado": t["lado"], "ativo": t["ativo"], "motivo": t["motivo"],
+                           "brl": round(t["usd"] * fx, 2), "preco_usd": t["preco"]})
+    last = rows[-1]
+    try:
+        ex = trader.strat.explain(len(trader.strat.md.index) - 1)
+    except Exception:
+        ex = {}
+    out = {
+        "atualizado": last["ts"], "inicio": seed["inicio"], "fim_previsto": deadline.isoformat(),
+        "brl_inicial": brl0, "usd_brl": fx, "sol_entrada_brl": seed["sol_brl"], "sol_unidades": seed["sol_unidades"],
+        "patrimonio_brl": serie[-1][1], "caixa_brl": round(float(last["caixa_usd"]) * fx, 2),
+        "posicoes": {k: round(v * fx, 2) for k, v in json.loads(last["posicoes"]).items()},
+        "retorno": serie[-1][1] / brl0 - 1, "sol_ret": serie[-1][2] / brl0 - 1, "btc_ret": serie[-1][3] / brl0 - 1,
+        "regime": float(last["regime"]), "parado": last["parado"],
+        "leitura": ex.get("leitura"), "btc_vs_media": ex.get("btc_vs_media"), "largura": ex.get("largura"),
+        "macro": ex.get("macro"), "setores": list((ex.get("setores") or {}).items())[:4],
+        "serie": serie, "operacoes": trades[-100:][::-1],
+    }
+    tmp = d / "painel.json.tmp"
+    tmp.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")))
+    tmp.replace(d / "painel.json")
+
+
+def run_until(trader, deadline: datetime, period_s: int, panel: bool = False) -> int:
     path = trader.dir / "paper-equity.csv"
     new = not path.exists()
     seed = json.loads((trader.dir / "paper-seed.json").read_text())
@@ -72,6 +109,8 @@ def run_until(trader, deadline: datetime, period_s: int) -> int:
                             "parado": out["parado"], "SOL": ref.get("SOL"), "BTC": ref.get("BTC"),
                             "usd_brl": seed["usd_brl"]})
             n += 1
+            if panel:
+                write_panel(trader, deadline)
         except Exception as e:  # um ciclo ruim (API fora) não derruba a sessão
             log.exception("ciclo falhou: %s", e)
         time.sleep(max(5.0, period_s - (time.time() - t0)))

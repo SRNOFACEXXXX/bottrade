@@ -6,7 +6,7 @@ on:
   push:
     branches: [sim-24h, sim-teste]   # sim-teste = ensaio de 10 minutos
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: sim-24h
   cancel-in-progress: false

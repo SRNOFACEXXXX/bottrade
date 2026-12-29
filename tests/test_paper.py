@@ -46,6 +46,9 @@ def test_session_seed_cycle_and_report(md, cfg, monkeypatch):
             calls["n"] += 1
             return real(tz) if calls["n"] < 4 else real(tz) + timedelta(days=2)
     monkeypatch.setattr(session, "datetime", Clock)
-    assert session.run_until(t, real(timezone.utc) + timedelta(hours=1), 300) >= 1
+    assert session.run_until(t, real(timezone.utc) + timedelta(hours=1), 300, panel=True) >= 1
+    import json
+    pj = json.loads((t.dir / "painel.json").read_text())
+    assert pj["brl_inicial"] == 1000 and pj["serie"] and "retorno" in pj and "leitura" in pj
     txt = session.report(cfg.state_dir)
     assert "Resultado" in txt and "segurar SOL" in txt and info["usd_brl"] == pytest.approx(5.5)

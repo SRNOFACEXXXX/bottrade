@@ -7,8 +7,9 @@ on:
       part: {type: string, required: true}
       prev: {type: string, default: ""}
       brl: {type: string, default: "0"}
+      publish: {type: string, default: "false"}  # "true" = publica state/painel.json no branch painel-dados
 permissions:
-  contents: read
+  contents: write
 jobs:
   simular:
     runs-on: ubuntu-latest
@@ -28,10 +29,22 @@ jobs:
         env:
           DEADLINE: ${{ inputs.deadline }}
           BRL: ${{ inputs.brl }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
           END=$(python -c "import os,datetime as d;u=d.datetime.fromisoformat(os.environ['DEADLINE']);n=d.datetime.now(d.timezone.utc)+d.timedelta(minutes=335);print(min(u,n).isoformat())")
-          PERIOD=300; [ "${{ github.ref_name }}" = "sim-teste" ] && PERIOD=60
-          python -m bottrade -c sim.toml session --until "$END" --brl "$BRL" --period "$PERIOD"
+          PERIOD=300; [ "$GITHUB_REF_NAME" = "sim-teste" ] && PERIOD=60
+          if [ "$PUBLISH" = "true" ]; then
+            git config --global user.name "bottrade-painel"
+            git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git fetch -q origin painel-dados && git worktree add -q /tmp/painel origin/painel-dados
+            publish() { [ -f state/painel.json ] || return 0; cp state/painel.json /tmp/painel/data.json
+              (cd /tmp/painel && git add data.json && git commit -qm "painel $(date -u +%H:%M)" && git push -q origin HEAD:painel-dados) || true; }
+            ( while sleep 240; do publish; done ) & PUB=$!
+            python -m bottrade -c sim.toml session --until "$END" --brl "$BRL" --period "$PERIOD" --panel || true
+            kill $PUB; publish
+          else
+            python -m bottrade -c sim.toml session --until "$END" --brl "$BRL" --period "$PERIOD"
+          fi
       - name: Relatório parcial
         if: always()
         run: python -m bottrade -c sim.toml report >> "$GITHUB_STEP_SUMMARY" || true

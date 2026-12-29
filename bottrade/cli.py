@@ -183,7 +183,7 @@ def cmd_session(cfg, args) -> int:
     if args.brl and not (Path(cfg.state_dir) / "paper-seed.json").exists():
         print(json.dumps(session.seed_with_brl(t, args.brl), indent=2))
     deadline = datetime.fromisoformat(args.until).astimezone(timezone.utc)
-    n = session.run_until(t, deadline, args.period)
+    n = session.run_until(t, deadline, args.period, panel=args.panel)
     print(f"{n} ciclos até {deadline.isoformat()}")
     return 0
 
@@ -243,6 +243,7 @@ def main(argv: list[str] | None = None) -> int:
     sp.add_argument("--until", required=True, help="ISO 8601, ex.: 2026-12-30T20:00:00+00:00")
     sp.add_argument("--brl", type=float, default=0.0, help="começa com este valor em R$ convertido em SOL")
     sp.add_argument("--period", type=int, default=300)
+    sp.add_argument("--panel", action="store_true", help="grava state/painel.json a cada ciclo")
     sub.add_parser("report", help="relatório da sessão de simulação")
     sp = sub.add_parser("reset-halt")
     sp.add_argument("--mode", choices=["paper", "live"], default="live")
