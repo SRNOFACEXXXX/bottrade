@@ -27,7 +27,7 @@ jobs:
           { echo '```json'; cat reports/analise.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Alavancagem e DeFi (pesquisa com dados reais)
         run: |
-          python -m bottrade deriv-pesquisa --out reports > reports/deriv.txt || true
+          python -m bottrade deriv-pesquisa --out reports | tee reports/deriv.txt || true
           { echo '```json'; cat reports/deriv.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
