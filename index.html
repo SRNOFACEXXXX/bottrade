@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bottrade · painel ao vivo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;500;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b0a12;--card:#14121f;--line:#262236;--ink:#ecebf5;--mut:#8d89a6;--neon:#39ffb6;--pink:#ff4fd8;--sol:#b072ff;--btc:#ffb547;--bad:#ff5c7a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:radial-gradient(1200px 600px at 80% -10%,#1d1240 0,transparent 60%),var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif;min-height:100vh}
+main{max-width:1180px;margin:0 auto;padding:22px 16px 40px}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:18px}
+h1{font:500 17px 'Inter Tight',sans-serif;margin:0;letter-spacing:.2px}
+h1 b{color:var(--neon)}
+.pill{display:inline-flex;gap:8px;align-items:center;padding:7px 13px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--mut);font-size:13px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--neon);box-shadow:0 0 10px var(--neon);animation:p 2s infinite}
+.dot.old{background:var(--btc);box-shadow:0 0 10px var(--btc)}
+@keyframes p{50%{opacity:.35}}
+@media(prefers-reduced-motion:reduce){.dot{animation:none}}
+.hero{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,2fr);gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:20px}
+.big{font:300 clamp(40px,7vw,64px)/1.02 'Inter Tight',sans-serif;letter-spacing:-1px}
+.chg{font:700 22px 'Inter Tight',sans-serif;margin-top:6px}
+.up{color:var(--neon);text-shadow:0 0 18px rgba(57,255,182,.45)}
+.down{color:var(--bad);text-shadow:0 0 18px rgba(255,92,122,.4)}
+.lab{color:var(--mut);font-size:13px}
+.vs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:18px}
+.vs div{background:#0f0d18;border-radius:16px;padding:12px}
+.vs strong{display:block;font:500 19px 'Inter Tight',sans-serif}
+.chart{position:relative;height:330px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:14px}
+h2{font:500 14px 'Inter Tight',sans-serif;color:var(--mut);margin:0 0 12px}
+.row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}
+.bar{height:8px;border-radius:99px;background:#0f0d18;margin-top:6px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--neon),var(--pink))}
+.regime{font:700 26px 'Inter Tight',sans-serif}
+.trades{max-height:360px;overflow:auto}
+.tag{font-size:12px;padding:2px 9px;border-radius:99px;background:#0f0d18;color:var(--mut)}
+.buy{color:var(--neon)}.sell{color:var(--pink)}
+.leg{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mut);margin-bottom:8px}
+.leg span::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;background:var(--c)}
+footer{color:var(--mut);font-size:12px;margin-top:18px;text-align:center}
+@media(max-width:860px){.hero,.grid{grid-template-columns:minmax(0,1fr)}.chart{height:260px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1><b>bottrade</b> · simulação de 24h com dinheiro fictício e preços reais</h1>
+  <span class="pill"><i class="dot" id="dot"></i><span id="upd">carregando…</span></span>
+</header>
+<section class="hero">
+  <div class="card">
+    <div class="lab">Saldo agora</div>
+    <div class="big" id="saldo">—</div>
+    <div class="chg" id="ret">—</div>
+    <div class="lab" id="ini"></div>
+    <div class="vs">
+      <div><span class="lab">Só segurar SOL</span><strong id="sol">—</strong></div>
+      <div><span class="lab">Só segurar BTC</span><strong id="btc">—</strong></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="leg"><span style="--c:var(--neon)">bot</span><span style="--c:var(--sol)">segurar SOL</span><span style="--c:var(--btc)">segurar BTC</span></div>
+    <div class="chart"><canvas id="cv"></canvas></div>
+  </div>
+</section>
+<section class="grid">
+  <div class="card">
+    <h2>Momento do mercado</h2>
+    <div class="regime" id="reg">—</div>
+    <div class="lab" id="leit"></div>
+    <div class="bar"><i id="expo" style="width:0"></i></div>
+    <div id="mkt" style="margin-top:10px"></div>
+  </div>
+  <div class="card">
+    <h2>Onde o dinheiro está</h2>
+    <div id="pos"></div>
+  </div>
+  <div class="card">
+    <h2>Operações</h2>
+    <div class="trades" id="ops"></div>
+  </div>
+</section>
+<footer>Simulação: nenhum dinheiro real, nenhuma chave, nenhuma ordem enviada. Atualiza sozinho a cada minuto.</footer>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script>
+{
+const REPO = "SRNOFACEXXXX/bottrade";
+const SRC = [`https://raw.githubusercontent.com/${REPO}/painel-dados/data.json`, "data.json"];
+const $ = id => document.getElementById(id);
+const brl = v => v.toLocaleString("pt-BR", {style: "currency", currency: "BRL"});
+const pct = v => (v >= 0 ? "+" : "") + (v * 100).toFixed(2).replace(".", ",") + "%";
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const hm = ts => new Date(ts.endsWith("Z") || ts.includes("+") ? ts : ts + "Z").toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"});
+let chart;
+
+function line(color, data) {
+  return {data, borderColor: color, borderWidth: 2, pointRadius: 0, tension: .25, fill: false};
+}
+
+function draw(d) {
+  const labels = d.serie.map(r => hm(r[0]));
+  const sets = [line("#39ffb6", d.serie.map(r => r[1])), line("#b072ff", d.serie.map(r => r[2])), line("#ffb547", d.serie.map(r => r[3]))];
+  sets[0].borderWidth = 3;
+  sets[0].fill = {target: {value: d.brl_inicial}, above: "rgba(57,255,182,.08)", below: "rgba(255,92,122,.10)"};
+  if (chart) { chart.data.labels = labels; chart.data.datasets.forEach((s, i) => s.data = sets[i].data); chart.update("none"); return; }
+  chart = new Chart($("cv"), {type: "line", data: {labels, datasets: sets}, options: {
+    responsive: true, maintainAspectRatio: false, animation: false, interaction: {mode: "index", intersect: false},
+    plugins: {legend: {display: false}, tooltip: {callbacks: {label: c => " " + ["bot", "SOL", "BTC"][c.datasetIndex] + ": " + brl(c.parsed.y)}}},
+    scales: {x: {ticks: {color: "#8d89a6", maxTicksLimit: 8}, grid: {display: false}},
+             y: {ticks: {color: "#8d89a6", callback: v => "R$ " + v}, grid: {color: "#1f1b2e"}}}}});
+}
+
+function render(d) {
+  const up = d.retorno >= 0;
+  $("saldo").textContent = brl(d.patrimonio_brl);
+  $("ret").textContent = pct(d.retorno) + (up ? " ganhando" : " perdendo");
+  $("ret").className = "chg " + (up ? "up" : "down");
+  $("ini").textContent = `Começou com ${brl(d.brl_inicial)} em ${d.sol_unidades.toFixed(3).replace(".", ",")} SOL às ${hm(d.inicio)} · termina às ${hm(d.fim_previsto)}`;
+  for (const k of ["sol", "btc"]) { const v = d[k + "_ret"]; $(k).textContent = pct(v); $(k).className = v >= 0 ? "up" : "down"; }
+  const r = d.regime;
+  $("reg").textContent = d.parado && d.parado !== "não" ? "Parado por risco" : r >= .85 ? "Alta" : r > 0 ? "Misto" : "Baixa";
+  $("leit").textContent = d.leitura || "";
+  $("expo").style.width = Math.round(r * 100) + "%";
+  const m = d.macro || {};
+  $("mkt").innerHTML = [["BTC", d.btc_vs_media], ["Largura", d.largura], ["Dólar forte", m.dolar_forte ? "sim" : "não"], ["Juros subindo", m.juros_subindo ? "sim" : "não"]]
+    .filter(x => x[1] != null).map(([a, b]) => `<div class="row"><span class="lab">${esc(a)}</span><span>${esc(b)}</span></div>`).join("")
+    + (d.setores || []).slice(0, 3).map(([s, v]) => `<div class="row"><span class="lab">${esc(s)}</span><span>${esc(v)}</span></div>`).join("");
+  const pos = [["Caixa (dólar)", d.caixa_brl], ...Object.entries(d.posicoes || {})].filter(x => x[1] > 0.5);
+  const tot = pos.reduce((a, x) => a + x[1], 0) || 1;
+  $("pos").innerHTML = pos.map(([s, v]) => `<div style="margin-bottom:12px"><div class="row" style="border:0;padding:0"><span>${esc(s)}</span><span>${brl(v)}</span></div><div class="bar"><i style="width:${(v / tot * 100).toFixed(1)}%"></i></div></div>`).join("") || '<div class="lab">sem posições</div>';
+  $("ops").innerHTML = (d.operacoes || []).map(t => `<div class="row"><span><b class="${t.lado === "buy" ? "buy" : "sell"}">${t.lado === "buy" ? "Comprou" : "Vendeu"}</b> ${esc(t.ativo)}<br><span class="lab">${hm(t.ts)} · ${esc(t.motivo)}</span></span><span>${brl(t.brl)}</span></div>`).join("") || '<div class="lab">nenhuma operação ainda</div>';
+  draw(d);
+  const age = (Date.now() - new Date(d.atualizado + (d.atualizado.includes("+") ? "" : "Z"))) / 60000;
+  $("upd").textContent = `atualizado às ${hm(d.atualizado)}` + (age > 1 ? ` · há ${Math.round(age)} min` : "");
+  $("dot").className = "dot" + (age > 15 ? " old" : "");
+}
+
+async function load() {
+  for (const u of SRC) {
+    try {
+      const r = await fetch(u + "?t=" + Date.now(), {cache: "no-store"});
+      if (!r.ok) continue;
+      const d = await r.json();
+      if (d.serie && d.serie.length) { render(d); return; }
+    } catch (e) {}
+  }
+  $("upd").textContent = "esperando o primeiro ciclo da simulação…";
+}
+load();
+setInterval(load, 60000);
+}
+</script>
+</body>
+</html>
