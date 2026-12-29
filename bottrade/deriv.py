@@ -50,7 +50,7 @@ def hl_funding(coin: str, days: int = 900) -> pd.Series:
     start = int(time.time() * 1000) - days * 86_400_000
     out = []
     for _ in range(80):
-        rows = http.post_json(HL, {"type": "fundingHistory", "coin": coin, "startTime": start})
+        rows = http.post_json(HL, {"type": "fundingHistory", "coin": coin, "startTime": start}, retries=6)
         if not rows:
             break
         out += rows
@@ -58,7 +58,7 @@ def hl_funding(coin: str, days: int = 900) -> pd.Series:
         if len(rows) < 400 or last <= start:
             break
         start = last + 1
-        time.sleep(0.3)
+        time.sleep(1.5)  # respeita o limite de requisições da Hyperliquid
     df = pd.DataFrame(out)
     s = pd.Series(df["fundingRate"].astype(float).values, index=pd.to_datetime(df["time"].astype("int64"), unit="ms"))
     return s.groupby(s.index.normalize()).sum()
