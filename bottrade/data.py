@@ -16,7 +16,7 @@ import numpy as np
 import pandas as pd
 
 from . import http
-from .universe import BTC, Token
+from .universe import BY_SYMBOL, Asset
 
 log = logging.getLogger(__name__)
 FIELDS = ("open", "high", "low", "close", "volume_usd")
@@ -109,32 +109,45 @@ def _cache_get(path: Path, ttl_h: float) -> pd.DataFrame | None:
     return None
 
 
-def load_market(tokens: list[Token], source: str = "kraken", cache_dir: str | None = "data_cache",
-                ttl_h: float = 6, with_macro: bool = True) -> MarketData:
+def exchange_daily(client, market: str, limit: int = 1000) -> pd.DataFrame:
+    """Barras diárias direto da corretora (ccxt). Volume em USD ≈ volume base × fechamento."""
+    rows = client.fetch_ohlcv(market, "1d", limit=limit)
+    df = pd.DataFrame(rows, columns=["t", "open", "high", "low", "close", "vol"])
+    df.index = pd.to_datetime(df["t"], unit="ms").dt.normalize()
+    df["volume_usd"] = df["vol"] * df["close"]
+    return _clean(df[list(FIELDS)].iloc[:-1])
+
+
+def load_market(tokens: list[Asset], source: str = "kraken", cache_dir: str | None = "data_cache",
+                ttl_h: float = 6, with_macro: bool = True, client=None, quote: str = "USDT") -> MarketData:
     bars: dict[str, pd.DataFrame] = {}
     cache = Path(cache_dir) if cache_dir else None
     if cache:
         cache.mkdir(parents=True, exist_ok=True)
-    for tok in [*tokens, BTC]:
+    toks = list(tokens) + ([BY_SYMBOL["BTC"]] if all(t.symbol != "BTC" for t in tokens) else [])
+    for tok in toks:
         cpath = cache / f"{tok.symbol}.csv" if cache else None
         df = _cache_get(cpath, ttl_h) if cpath else None
         if df is None:
-            df = _fetch(tok, source)
+            df = _fetch(tok, source, client, quote)
             if df is not None and cpath:
                 df.to_csv(cpath)
         if df is None or len(df) < 30:
             log.warning("%s: sem dados suficientes, fora do universo", tok.symbol)
             continue
         bars[tok.symbol] = df
-    if "BTC" not in bars or "SOL" not in bars:
-        raise RuntimeError("sem dados de BTC/SOL: não dá para medir o regime de mercado")
+    if "BTC" not in bars:
+        raise RuntimeError("sem dados de BTC: não dá para medir o regime de mercado")
     return MarketData.from_bars(bars, load_macro() if with_macro else None)
 
 
-def _fetch(tok: Token, source: str) -> pd.DataFrame | None:
-    order = ["kraken", "coingecko"] if source == "kraken" else ["coingecko", "kraken"]
+def _fetch(tok: Asset, source: str, client=None, quote: str = "USDT") -> pd.DataFrame | None:
+    order = {"kraken": ["kraken", "coingecko"], "coingecko": ["coingecko", "kraken"]}.get(
+        source, ["exchange", "kraken", "coingecko"])
     for src in order:
         try:
+            if src == "exchange" and client is not None:
+                return exchange_daily(client, f"{tok.symbol}/{quote}")
             if src == "kraken" and tok.kraken:
                 return kraken_daily(tok.kraken)
             if src == "coingecko" and tok.coingecko:
@@ -148,9 +161,9 @@ def _fetch(tok: Token, source: str) -> pd.DataFrame | None:
 def synthetic(n_days: int = 900, seed: int = 7, symbols: list[str] | None = None) -> MarketData:
     """Mercado sintético com regimes (alta/baixa/lateral), fator de mercado, fator de setor e caudas gordas.
     Serve para TESTAR o código, não para provar que a estratégia ganha dinheiro."""
-    from .universe import TOKENS
+    from .universe import ASSETS
     rng = np.random.default_rng(seed)
-    toks = [t for t in TOKENS if not symbols or t.symbol in symbols]
+    toks = [t for t in ASSETS if not symbols or t.symbol in symbols or t.symbol == "BTC"]
     idx = pd.date_range("2023-01-01", periods=n_days, freq="D")
     # cadeia de Markov de regimes
     drift = {0: 0.0025, 1: -0.003, 2: 0.0}
@@ -163,7 +176,7 @@ def synthetic(n_days: int = 900, seed: int = 7, symbols: list[str] | None = None
     sec_f = {s: 0.012 * rng.standard_t(4, n_days) / math.sqrt(2) + rng.normal(0, 0.0008)
              + np.repeat(rng.normal(0, 0.003, n_days // 60 + 1), 60)[:n_days] for s in sectors}
     bars = {}
-    for t in [*toks, BTC]:
+    for t in toks:
         beta = 0.7 if t.symbol == "BTC" else rng.uniform(1.0, 1.6)
         sf = 0 if t.symbol == "BTC" else sec_f[t.sector]
         r = beta * mkt + sf + 0.02 * rng.standard_t(4, n_days) / math.sqrt(2)
@@ -174,6 +187,6 @@ def synthetic(n_days: int = 900, seed: int = 7, symbols: list[str] | None = None
         low = np.minimum(op, close) * (1 - rng_hl)
         vol = rng.lognormal(math.log(5e6), 0.5, n_days)
         df = pd.DataFrame({"open": op, "high": high, "low": low, "close": close, "volume_usd": vol}, index=idx)
-        start = int(rng.integers(0, n_days // 4)) if t.symbol not in ("BTC", "SOL") else 0
+        start = int(rng.integers(0, n_days // 4)) if t.symbol not in ("BTC", "ETH", "SOL") else 0
         bars[t.symbol] = df.iloc[start:]
     return MarketData.from_bars(bars)

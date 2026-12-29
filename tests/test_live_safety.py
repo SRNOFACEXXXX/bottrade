@@ -6,7 +6,7 @@ from datetime import date
 import pytest
 
 from bottrade import approval, http, live
-from bottrade.config import LiveParams
+from bottrade.config import JupiterParams, LiveParams
 from bottrade.portfolio import Order, Portfolio
 from bottrade.universe import TOKENS, USDC_MINT
 
@@ -47,7 +47,8 @@ def test_keypair_file_permissions(tmp_path, monkeypatch):
 
 
 def _broker(kp, **kw):
-    return live.JupiterBroker(LiveParams(**kw), {"SOL": TOK["SOL"]}, kp, "https://api.mainnet-beta.solana.com")
+    return live.JupiterBroker(LiveParams(**kw), JupiterParams(), {"SOL": TOK["SOL"]}, kp,
+                              "https://api.mainnet-beta.solana.com")
 
 
 def test_quote_checks():

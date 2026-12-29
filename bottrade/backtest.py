@@ -34,7 +34,7 @@ def _row(df: pd.DataFrame, i: int) -> dict[str, float]:
 
 
 def run(md: MarketData, cfg: Config, capital: float = 1000.0, start: int | None = None) -> Result:
-    tradable = [s for s in md.symbols if s != "BTC" and (not cfg.symbols or s in cfg.symbols)]
+    tradable = [s for s in md.symbols if not cfg.symbols or s in cfg.symbols]
     strat = SectorMomentum(cfg.strategy, tradable)
     strat.prepare(md)
     risk = RiskManager(cfg.risk)
@@ -86,14 +86,17 @@ def run(md: MarketData, cfg: Config, capital: float = 1000.0, start: int | None 
         reg = strat.regime(i)
         if risk.s.halted:
             pending = {} if pf.positions else None
-        elif (i - warm) % cfg.strategy.rebalance_days == 0 or reg != last_regime:
+        elif (i - warm) % cfg.strategy.rebalance_days == 0 or (last_regime is not None and reg < last_regime):
+            # risco caindo: age na hora; risco subindo: espera o rebalanceamento normal
             pending = strat.target_weights(i)
         last_regime = reg
 
     equity = pd.Series(dict(eq_curve), name="equity")
     tdf = pd.DataFrame(trades)
     window = md.close.loc[equity.index]
-    bench = {s: metrics((window[s] / window[s].iloc[0]) * capital) for s in ("SOL", "BTC") if s in window}
+    bench = {s: metrics((window[s] / window[s].iloc[0]) * capital) for s in ("BTC", "ETH", "SOL") if s in window}
+    live = window.dropna(axis=1, subset=[window.index[0]])
+    bench["CESTA"] = metrics((live / live.iloc[0]).mean(axis=1) * capital)  # cesta igual de tudo, sem gestão
     m = metrics(equity, tdf)
     m["parada_por_drawdown"] = risk.s.halt_reason or "não"
     return Result(equity, tdf, m, bench)

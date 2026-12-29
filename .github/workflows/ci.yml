@@ -15,12 +15,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -e ".[live,dev]"
+      - run: pip install -e ".[onchain,dev]"
       - run: pytest -q
       - name: Backtest com dados reais (Kraken/CoinGecko + FRED)
         run: |
           python -m bottrade backtest --sweep --out reports | tee reports.txt
           { echo '```json'; cat reports/summary.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Leitura do momento atual do mercado
+        run: |
+          python -m bottrade analise | tee reports/analise.json
+          { echo '```json'; cat reports/analise.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

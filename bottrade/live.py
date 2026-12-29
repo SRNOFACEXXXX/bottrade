@@ -6,6 +6,9 @@ Travas (todas precisam estar ligadas para operar dinheiro real):
   3) flag --live na linha de comando
   4) estratégia aprovada pelo usuário (state/approval.json com o mesmo fingerprint do config)
 
+Caminho alternativo à corretora: autocustódia total, mas só negocia o que existe na Solana
+(SOL, BTC/ETH embrulhados, JUP, PYTH, RENDER, HNT...) e com custo efetivo maior em tokens menores.
+
 Proteções por ordem: teto em USD por compra, limite de ordens por dia, impacto de preço máximo,
 desvio máximo entre a cotação e o preço de referência, e checagem de que a transação devolvida
 pela API tem a carteira do bot como pagadora antes de assinar.
@@ -23,9 +26,9 @@ from dataclasses import dataclass
 from datetime import date
 
 from . import http
-from .config import LiveParams
+from .config import JupiterParams, LiveParams
 from .portfolio import Fill, Order, Portfolio, Position
-from .universe import SOL_MINT, USDC_MINT, Token
+from .universe import SOL_MINT, USDC_MINT, Asset as Token
 
 log = logging.getLogger(__name__)
 TOKEN_PROGRAMS = ("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCAQpMjuo")
@@ -98,10 +101,10 @@ class Rpc:
 
 
 class JupiterBroker:
-    def __init__(self, p: LiveParams, tokens: dict[str, Token], keypair, rpc_url: str):
-        self.p, self.kp = p, keypair
+    def __init__(self, lv: LiveParams, jp: JupiterParams, tokens: dict[str, Token], keypair, rpc_url: str):
+        self.lv, self.p, self.kp = lv, jp, keypair
         self.pubkey = str(keypair.pubkey())
-        self.base = p.jupiter_base.rstrip("/")
+        self.base = jp.base.rstrip("/")
         http.allow_host(rpc_url)
         self.rpc = Rpc(rpc_url)
         self.tokens = dict(tokens)
@@ -115,7 +118,7 @@ class JupiterBroker:
             try:
                 res = http.get_json(f"{self.base}/tokens/v2/search", {"query": tok.mint})
                 info = next((x for x in res if x.get("id") == tok.mint), None)
-                ok = info and str(info.get("symbol", "")).upper().lstrip("$") == sym
+                ok = info and str(info.get("symbol", "")).upper().lstrip("$") == (tok.jup_symbol or sym).upper()
                 if ok and int(info["decimals"]) != tok.decimals:
                     log.warning("%s: decimais %s na Jupiter (config %s); usando o da Jupiter",
                                 sym, info["decimals"], tok.decimals)
@@ -167,7 +170,7 @@ class JupiterBroker:
         today = str(date.today())
         day, n = self.trades_today
         n = n + 1 if day == today else 1
-        if n > self.p.max_trades_per_day:
+        if n > self.lv.max_trades_per_day:
             raise LiveError("limite de ordens por dia atingido")
         self.trades_today = (today, n)
 
@@ -185,7 +188,7 @@ class JupiterBroker:
             raise LiveError(f"impacto de preço {impact:.2f}% acima do limite")
         got = (int(q["outAmount"]) / 10 ** out_dec) / (amount / 10 ** in_dec)
         dev = abs(got / expected_out_per_in - 1) * 100
-        if dev > self.p.max_quote_deviation_pct:
+        if dev > self.lv.max_price_deviation_pct:
             raise LiveError(f"cotação desvia {dev:.2f}% do preço de referência")
 
     def execute(self, pf: Portfolio, order: Order, price: float, adv_usd=None, stop_price=None) -> Fill | None:
@@ -194,7 +197,7 @@ class JupiterBroker:
             raise LiveError(f"{order.symbol} não verificado")
         usdc_dec = 6
         if order.side == "buy":
-            usd = min(order.usd, self.p.max_trade_usd, pf.cash)
+            usd = min(order.usd, self.lv.max_trade_usd, pf.cash)
             if usd < 1:
                 return None
             in_mint, out_mint, amount = USDC_MINT, tok.mint, int(usd * 10 ** usdc_dec)

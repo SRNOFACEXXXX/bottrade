@@ -32,8 +32,9 @@ def _write_atomic(path: Path, obj) -> None:
 
 
 class Trader:
-    def __init__(self, cfg: Config, broker, prices, mode: str, capital: float = 1000.0):
+    def __init__(self, cfg: Config, broker, prices, mode: str, capital: float = 1000.0, data_client=None):
         self.cfg, self.broker, self.prices, self.mode = cfg, broker, prices, mode
+        self.data_client = data_client
         self.dir = Path(cfg.state_dir)
         self.dir.mkdir(parents=True, exist_ok=True)
         os.chmod(self.dir, 0o700)
@@ -77,7 +78,8 @@ class Trader:
     def run_once(self, now: datetime | None = None) -> dict:
         now = now or datetime.now(timezone.utc)
         today = now.date()
-        md = load_market(list(self.tokens.values()), self.cfg.data_source, with_macro=self.cfg.strategy.use_macro)
+        md = load_market(list(self.tokens.values()), self.cfg.data_source, with_macro=self.cfg.strategy.use_macro,
+                         client=self.data_client, quote=self.cfg.exchange.quote)
         self.strat.prepare(md)
         i = len(md.index) - 1
         atr = {s: float(v) for s, v in self.strat.atr_pct.iloc[i].items() if v == v}
@@ -104,7 +106,7 @@ class Trader:
             reg = self.strat.regime(i)
             due = not self.last_rebalance or (
                 (today - datetime.fromisoformat(self.last_rebalance).date()).days >= self.cfg.strategy.rebalance_days)
-            if due or (reg != self.last_regime and self.last_rebalance != str(today)):
+            if due or (self.last_regime is not None and reg < self.last_regime and self.last_rebalance != str(today)):
                 cur_px = {s: px[s] for s in set(self.pf.positions) | set(self.tokens) if s in px}
                 targets = self.risk.apply(self.strat.target_weights(i), self.pf.weights(cur_px), today)
                 targets = {s: w for s, w in targets.items() if s in px}
@@ -137,7 +139,10 @@ class Trader:
 
 
 def make_paper(cfg: Config, capital: float) -> Trader:
-    from .live import JupiterPrices
-    toks = {t.symbol: t for t in tradable(cfg.symbols)}
-    return Trader(cfg, SimBroker(cfg.costs), JupiterPrices(cfg.live.jupiter_base, toks), "paper", capital)
+    """Simulação com preços reais públicos da corretora configurada (sem chave)."""
+    from .exchange import ExchangePrices, make_client
+    client = make_client(cfg.exchange, with_keys=False)
+    client.load_markets()
+    return Trader(cfg, SimBroker(cfg.costs), ExchangePrices(client, cfg.exchange.quote), "paper", capital,
+                  data_client=client)
 

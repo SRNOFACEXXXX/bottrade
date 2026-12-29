@@ -20,9 +20,13 @@ def plan_text(cfg: Config, snapshot: dict | None, bt: dict | None) -> str:
         f"código de aprovação: {cfg.fingerprint()}",
         "",
         "O que o bot faz:",
-        f"- a cada {s.rebalance_days} dias (ou quando o regime muda) escolhe os {s.top_sectors} setores com",
-        f"  melhor momentum ajustado ao risco e até {s.tokens_per_sector} tokens em cada; o resto fica em USDC",
-        f"- só compra com BTC acima da média de {s.btc_sma}d e SOL acima da de {s.sol_sma}d (metade se só um);",
+        f"- opera em: {'corretora ' + cfg.exchange.id + ' contra ' + cfg.exchange.quote if lv.execution == 'exchange' else 'Solana on-chain via Jupiter contra USDC'}",
+        "  (o SOL que você depositar é vendido/convertido conforme a estratégia mandar)",
+        f"- núcleo: {s.core_weight:.0%} em {'/'.join(s.core_assets)} quando estão acima da média de {s.core_sma}d",
+        f"- satélite: a cada {s.rebalance_days} dias escolhe os {s.top_sectors} setores com melhor momentum",
+        f"  ajustado ao risco e até {s.tokens_per_sector} ativos em cada; o resto fica em caixa",
+        f"- exposição cheia com BTC acima da média de {s.btc_sma}d e mais da metade do mercado acima da",
+        f"  média de {s.breadth_sma}d; metade se só um dos dois; zero se nenhum (risco caindo = age no mesmo dia)",
         "  com dólar ou juros dos EUA subindo forte, reduz a exposição" if s.use_macro else "  filtro macro desligado",
         f"- volatilidade alvo da carteira: {s.target_vol:.0%} ao ano",
         "",
@@ -31,11 +35,14 @@ def plan_text(cfg: Config, snapshot: dict | None, bt: dict | None) -> str:
         f"- stop móvel de {r.stop_min_pct:.0%} a {r.stop_max_pct:.0%} conforme a volatilidade; {r.cooldown_days}d sem recomprar",
         f"- perdeu {r.daily_loss_limit:.0%} no dia: sem compras até o dia seguinte",
         f"- caiu {r.max_drawdown:.0%} do pico: vende tudo para USDC e PARA até você reativar",
-        f"- até US$ {lv.max_trade_usd:.0f} por compra, {lv.max_trades_per_day} ordens por dia, impacto máx {lv.max_price_impact_pct}%",
-        f"- {lv.sol_fee_reserve} SOL sempre reservado para taxas",
+        f"- até US$ {lv.max_trade_usd:.0f} por compra, {lv.max_trades_per_day} ordens por dia, preço no máx",
+        f"  {lv.max_price_deviation_pct}% longe da referência, ordens limite (nunca a mercado)",
     ]
     if snapshot:
-        lines += ["", f"Hoje ({snapshot['data']}): regime {snapshot['regime']}", f"alocação alvo: {snapshot['alvo'] or 'tudo em USDC'}"]
+        lines += ["", f"Momento do mercado ({snapshot['data']}): {snapshot['leitura']}",
+                  f"- BTC {snapshot['btc_vs_media']}; {snapshot['largura']}; macro {snapshot['macro']}",
+                  f"- setores mais fortes: {list(snapshot['setores'])[:3]}",
+                  f"- alocação alvo hoje: {snapshot['alvo'] or 'tudo em caixa'}"]
     if bt:
         lines += ["", "Backtest com dados reais:", json.dumps(bt, ensure_ascii=False)]
     lines += ["", "Para aprovar:  bottrade approve " + cfg.fingerprint()]

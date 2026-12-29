@@ -97,3 +97,30 @@ def test_backtest_metrics_and_kill_switch(md, cfg):
     assert r.metrics["max_drawdown"] > -0.25  # para cedo e vai para caixa
     assert r.metrics["parada_por_drawdown"] != "não"
     assert {"SOL", "BTC"} <= set(r.benchmarks)
+
+
+def test_core_only_when_trending(md, cfg):
+    s = SectorMomentum(cfg.strategy, md.symbols)
+    s.prepare(md)
+    for i in range(150, len(md.index), 7):
+        w = s.target_weights(i)
+        for a in cfg.strategy.core_assets:
+            if a in w:
+                assert bool(s.core_up[a].iloc[i])
+
+
+def test_explain_is_readable(md, cfg):
+    s = SectorMomentum(cfg.strategy, md.symbols)
+    s.prepare(md)
+    e = s.explain(len(md.index) - 1)
+    assert {"leitura", "exposicao", "setores", "alvo", "largura"} <= set(e)
+
+
+def test_config_validates_execution_and_symbols(tmp_path):
+    p = tmp_path / "c.toml"
+    p.write_text('[live]\nexecution = "outra"\n')
+    with pytest.raises(ValueError):
+        config.load(p)
+    p.write_text('symbols = ["NAOEXISTE"]\n')
+    with pytest.raises(ValueError):
+        config.load(p)

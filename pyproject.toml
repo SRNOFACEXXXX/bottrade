@@ -1,12 +1,12 @@
 [project]
 name = "bottrade"
 version = "0.1.0"
-description = "Bot de trade por rotação de setores em tokens da Solana, com gestão de risco, backtest, simulação e modo real via Jupiter"
+description = "Bot de trade cripto: núcleo BTC/ETH + rotação de setores, gestão de risco, backtest, simulação e modo real por corretora (ccxt) ou on-chain (Jupiter)"
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.26", "pandas>=2.1"]
+dependencies = ["numpy>=1.26", "pandas>=2.1", "ccxt>=4.2"]
 
 [project.optional-dependencies]
-live = ["solders>=0.21"]
+onchain = ["solders>=0.21"]
 dev = ["pytest>=8"]
 
 [project.scripts]

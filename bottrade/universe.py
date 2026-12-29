@@ -1,11 +1,12 @@
-"""Universo de tokens agrupados por tema (setor).
+"""Universo do mercado cripto agrupado por tema (setor).
 
-Os temas traduzem a tese "4ª revolução industrial" em cestas negociáveis na Solana.
-O bot NÃO confia na narrativa: ele só aloca no setor cujo preço está confirmando a tese
-(momentum ajustado por risco). Narrativa sem preço = fica de fora.
+Os setores traduzem as teses de longo prazo (4ª revolução industrial: IA, automação, infraestrutura
+física conectada, tokenização de ativos reais, finanças programáveis) em cestas negociáveis.
+O bot NÃO confia na narrativa: só aloca no setor cujo preço confirma a tese (momentum ajustado
+ao risco). Narrativa sem preço confirmando fica de fora.
 
-ATENÇÃO: confira os endereços (mint) antes do modo real. O modo real também os valida
-na API de tokens da Jupiter e se recusa a operar se símbolo/decimais não baterem.
+`kraken`/`coingecko` são as fontes de histórico. `mint` só é usado no modo on-chain (Jupiter):
+lá só dá para negociar o que existe na Solana; o modo real verifica cada mint antes de operar.
 """
 from __future__ import annotations
 
@@ -16,47 +17,78 @@ SOL_MINT = "So11111111111111111111111111111111111111112"
 
 
 @dataclass(frozen=True)
-class Token:
+class Asset:
     symbol: str
     sector: str
-    mint: str | None
-    decimals: int
     kraken: str | None = None
     coingecko: str | None = None
+    mint: str | None = None          # endereço na Solana (para execução via Jupiter)
+    decimals: int = 0
+    jup_symbol: str | None = None    # símbolo na lista da Jupiter, se diferente (ex.: WBTC)
     tradable: bool = True
 
 
+Token = Asset  # nome antigo
+
 SECTORS = {
-    "infra_l1": "Infraestrutura base (blockchain de alta performance)",
-    "ia_computacao": "IA e computação descentralizada (GPU, dados para IA)",
-    "depin_iot": "Infraestrutura física descentralizada: IoT, telecom 5G",
-    "dados_oraculos": "Dados de mercado em tempo real / oráculos",
-    "defi_infra": "Infraestrutura financeira on-chain (roteamento, staking, liquidez)",
+    "reserva_valor": "Reserva de valor (BTC)",
+    "plataformas": "Plataformas de contratos inteligentes (camada 1)",
+    "escalabilidade": "Escalabilidade (camada 2 e modular)",
+    "ia_computacao": "IA, computação e armazenamento descentralizados",
+    "depin": "Infraestrutura física descentralizada (IoT, telecom, energia)",
+    "defi": "Finanças descentralizadas (troca, crédito, staking)",
+    "tokenizacao": "Tokenização de ativos reais e oráculos",
+    "pagamentos": "Pagamentos e remessas",
 }
 
-TOKENS: tuple[Token, ...] = (
-    Token("SOL", "infra_l1", SOL_MINT, 9, "SOLUSD", "solana"),
-    Token("RENDER", "ia_computacao", "rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof", 8, "RENDERUSD", "render-token"),
-    Token("IO", "ia_computacao", "BZLbGTNCSFfoth2GYDtwr7e4imWzpR5jqcUuGEwr646K", 8, "IOUSD", "io-net"),
-    Token("GRASS", "ia_computacao", "Grass7B4RdKfBCjTKgSqnXkqjwiGvQyFbuSCUJr3XXjs", 9, "GRASSUSD", "grass"),
-    Token("NOS", "ia_computacao", "nosXBVoaCTtYdLvKY6Csb4AC8JCdQKKAaWYtx2ZMoo7", 6, None, "nosana"),
-    Token("HNT", "depin_iot", "hntyVP6YFm1Hg25TN9WGLqM12b8TQmcknKrdu1oxWux", 8, "HNTUSD", "helium"),
-    Token("MOBILE", "depin_iot", "mb1eu7TzEc71KxDpsmsKoucSSuuoGLv1drys1oP2jh6", 6, None, "helium-mobile"),
-    Token("PYTH", "dados_oraculos", "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3", 6, "PYTHUSD", "pyth-network"),
-    Token("JUP", "defi_infra", "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", 6, "JUPUSD", "jupiter-exchange-solana"),
-    Token("JTO", "defi_infra", "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL", 9, "JTOUSD", "jito-governance-token"),
-    Token("RAY", "defi_infra", "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", 6, "RAYUSD", "raydium"),
+ASSETS: tuple[Asset, ...] = (
+    Asset("BTC", "reserva_valor", "XBTUSD", "bitcoin", "3NZ9JMVBmGAqocybic2c8LpstvxfpeTm2zJYbUJmXyjJh", 8, "WBTC"),
+    Asset("ETH", "plataformas", "ETHUSD", "ethereum", "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs", 8, "WETH"),
+    Asset("SOL", "plataformas", "SOLUSD", "solana", SOL_MINT, 9),
+    Asset("AVAX", "plataformas", "AVAXUSD", "avalanche-2"),
+    Asset("ADA", "plataformas", "ADAUSD", "cardano"),
+    Asset("DOT", "plataformas", "DOTUSD", "polkadot"),
+    Asset("NEAR", "plataformas", "NEARUSD", "near"),
+    Asset("SUI", "plataformas", "SUIUSD", "sui"),
+    Asset("APT", "plataformas", "APTUSD", "aptos"),
+    Asset("ATOM", "plataformas", "ATOMUSD", "cosmos"),
+    Asset("ARB", "escalabilidade", "ARBUSD", "arbitrum"),
+    Asset("OP", "escalabilidade", "OPUSD", "optimism"),
+    Asset("POL", "escalabilidade", "POLUSD", "polygon-ecosystem-token"),
+    Asset("TIA", "escalabilidade", "TIAUSD", "celestia"),
+    Asset("TAO", "ia_computacao", "TAOUSD", "bittensor"),
+    Asset("FET", "ia_computacao", "FETUSD", "fetch-ai"),
+    Asset("RENDER", "ia_computacao", "RENDERUSD", "render-token", "rndrizKT3MK1iimdxRdWabcF7Zg7AR5T4nud4EkHBof", 8),
+    Asset("AKT", "ia_computacao", "AKTUSD", "akash-network"),
+    Asset("AR", "ia_computacao", "ARUSD", "arweave"),
+    Asset("HNT", "depin", "HNTUSD", "helium", "hntyVP6YFm1Hg25TN9WGLqM12b8TQmcknKrdu1oxWux", 8),
+    Asset("FIL", "depin", "FILUSD", "filecoin"),
+    Asset("UNI", "defi", "UNIUSD", "uniswap"),
+    Asset("AAVE", "defi", "AAVEUSD", "aave"),
+    Asset("LDO", "defi", "LDOUSD", "lido-dao"),
+    Asset("PENDLE", "defi", "PENDLEUSD", "pendle"),
+    Asset("INJ", "defi", "INJUSD", "injective-protocol"),
+    Asset("JUP", "defi", "JUPUSD", "jupiter-exchange-solana", "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", 6),
+    Asset("ONDO", "tokenizacao", "ONDOUSD", "ondo-finance"),
+    Asset("LINK", "tokenizacao", "LINKUSD", "chainlink"),
+    Asset("PYTH", "tokenizacao", "PYTHUSD", "pyth-network", "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3", 6),
+    Asset("XRP", "pagamentos", "XRPUSD", "ripple"),
+    Asset("XLM", "pagamentos", "XLMUSD", "stellar"),
+    Asset("LTC", "pagamentos", "LTCUSD", "litecoin"),
 )
 
-# Referências de regime de mercado (não negociadas)
-BTC = Token("BTC", "referencia", None, 8, "XBTUSD", "bitcoin", tradable=False)
-
-BY_SYMBOL = {t.symbol: t for t in (*TOKENS, BTC)}
+TOKENS = ASSETS  # nome antigo
+BY_SYMBOL = {a.symbol: a for a in ASSETS}
 
 
-def tradable(symbols: list[str] | None = None) -> list[Token]:
-    toks = [t for t in TOKENS if t.tradable]
+def tradable(symbols: list[str] | None = None) -> list[Asset]:
+    out = [a for a in ASSETS if a.tradable]
     if symbols:
         wanted = {s.upper() for s in symbols}
-        toks = [t for t in toks if t.symbol in wanted]
-    return toks
+        out = [a for a in out if a.symbol in wanted or a.symbol == "BTC"]  # BTC sempre: mede o regime
+    return out
+
+
+def onchain(assets: list[Asset]) -> list[Asset]:
+    """Subconjunto negociável na Solana via Jupiter."""
+    return [a for a in assets if a.mint]

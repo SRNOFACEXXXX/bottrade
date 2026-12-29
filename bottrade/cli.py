@@ -36,8 +36,9 @@ def cmd_backtest(cfg, args) -> int:
     res = backtest.run(md, cfg, args.capital)
     out = {"fonte": "sintética (só testa o código)" if args.synthetic else cfg.data_source,
            "periodo": f"{res.equity.index[0].date()} a {res.equity.index[-1].date()}",
-           "estrategia": res.metrics, "segurar_SOL": res.benchmarks.get("SOL"),
-           "segurar_BTC": res.benchmarks.get("BTC"), **backtest.split_halves(res)}
+           "ativos_com_dados": len(md.symbols),
+           "estrategia": res.metrics, **{f"segurar_{b}": v for b, v in res.benchmarks.items()},
+           **backtest.split_halves(res)}
     if args.sweep:
         out["sensibilidade"] = backtest.sensitivity(md, cfg, args.capital).to_dict("records")
     rep = Path(args.out)
@@ -49,17 +50,27 @@ def cmd_backtest(cfg, args) -> int:
     return 0
 
 
-def cmd_plan(cfg, args) -> int:
+def _snapshot(cfg, md) -> dict:
     from .strategy import SectorMomentum
-    md = _market(cfg, args)
-    st = SectorMomentum(cfg.strategy, [s for s in md.symbols if s != "BTC"])
+    st = SectorMomentum(cfg.strategy, md.symbols)
     st.prepare(md)
-    snap = st.explain(len(md.index) - 1)
+    return st.explain(len(md.index) - 1)
+
+
+def cmd_analise(cfg, args) -> int:
+    print(json.dumps(_snapshot(cfg, _market(cfg, args)), indent=2, ensure_ascii=False))
+    return 0
+
+
+def cmd_plan(cfg, args) -> int:
+    md = _market(cfg, args)
+    snap = _snapshot(cfg, md)
     bt = None
     if not args.synthetic:
         r = backtest.run(md, cfg, 1000.0)
-        bt = {"estrategia": {k: r.metrics[k] for k in ("retorno_total", "max_drawdown", "sharpe")},
-              "segurar_SOL": {k: r.benchmarks["SOL"][k] for k in ("retorno_total", "max_drawdown", "sharpe")}}
+        keys = ("retorno_total", "max_drawdown", "sharpe")
+        bt = {"estrategia": {k: r.metrics[k] for k in keys},
+              **{f"segurar_{b}": {k: v[k] for k in keys} for b, v in r.benchmarks.items()}}
     text = approval.plan_text(cfg, snap, bt)
     approval.write_plan(cfg, text, snap, args.synthetic)
     print(text)
@@ -82,9 +93,7 @@ def cmd_paper(cfg, args) -> int:
     return 0
 
 
-def cmd_live(cfg, args) -> int:
-    from .live import JupiterBroker, JupiterPrices, load_keypair
-    from .trader import Trader
+def _live_locks(cfg) -> list[str]:
     problems = []
     if not cfg.live.enabled:
         problems.append("live.enabled = true no config.toml")
@@ -92,22 +101,77 @@ def cmd_live(cfg, args) -> int:
         problems.append("BOTTRADE_LIVE=1 no ambiente")
     if not approval.is_approved(cfg):
         problems.append("aprovar a estratégia: `bottrade plan` e depois `bottrade approve <código>`")
+    return problems
+
+
+def build_live(cfg):
+    """Monta broker, feed de preços e cliente de dados conforme live.execution."""
+    from .trader import Trader
+    assets = {a.symbol: a for a in tradable(cfg.symbols)}
+    if cfg.live.execution == "exchange":
+        from .exchange import ExchangeBroker, make_client
+        client = make_client(cfg.exchange, with_keys=True)
+        broker = ExchangeBroker(cfg.live, cfg.exchange, client, assets)
+        removed = broker.load()
+        info = broker.check_permissions()
+        prices, data_client = broker.prices, client
+    else:
+        from .live import JupiterBroker, JupiterPrices, load_keypair
+        from .universe import onchain
+        rpc = os.environ.get("SOLANA_RPC_URL", "https://api.mainnet-beta.solana.com")
+        broker = JupiterBroker(cfg.live, cfg.jupiter, {a.symbol: a for a in onchain(list(assets.values()))},
+                               load_keypair(), rpc)
+        removed = broker.verify_tokens()
+        info = f"carteira do bot: {broker.pubkey}"
+        prices, data_client = JupiterPrices(cfg.jupiter.base, broker.tokens), None
+    if removed:
+        logging.warning("fora do universo nesta execução (sem mercado/não verificado): %s", removed)
+    return Trader(cfg, broker, prices, "live", data_client=data_client), info
+
+
+def cmd_live(cfg, args) -> int:
+    problems = _live_locks(cfg)
     if problems:
         print("modo real bloqueado. Falta:\n- " + "\n- ".join(problems), file=sys.stderr)
         return 2
-    rpc = os.environ.get("SOLANA_RPC_URL", "https://api.mainnet-beta.solana.com")
-    toks = {t.symbol: t for t in tradable(cfg.symbols)}
-    broker = JupiterBroker(cfg.live, toks, load_keypair(), rpc)
-    removed = broker.verify_tokens()
-    if removed:
-        logging.warning("tokens fora (não confirmados na Jupiter): %s", removed)
-    print(f"carteira do bot: {broker.pubkey}")
-    t = Trader(cfg, broker, JupiterPrices(cfg.live.jupiter_base, broker.tokens), "live")
+    t, info = build_live(cfg)
+    print(info)
     if args.once:
         print(json.dumps(t.run_once(), indent=2, ensure_ascii=False))
     else:
         t.run(cfg.live.poll_seconds)
     return 0
+
+
+def cmd_check(cfg, args) -> int:
+    """Verificação completa antes de ligar o modo real. Não envia nenhuma ordem."""
+    ok = True
+
+    def line(good: bool, msg: str):
+        nonlocal ok
+        ok &= good
+        print(("OK   " if good else "FALTA ") + msg)
+
+    line(True, f"config válido (código {cfg.fingerprint()}, execução: {cfg.live.execution})")
+    for p in _live_locks(cfg):
+        line(False, p)
+    if Path(".env").exists():
+        mode = Path(".env").stat().st_mode & 0o077
+        line(mode == 0, ".env com permissão 600" if mode == 0 else "rode: chmod 600 .env")
+    try:
+        t, info = build_live(cfg)
+        line(True, info)
+        line(len(t.tokens) > 5, f"{len(t.tokens)} ativos negociáveis neste caminho")
+        px = t.prices.get(list(t.tokens))
+        line(len(px) > 0, f"preços ao vivo de {len(px)} ativos")
+        if hasattr(t.broker, "sync"):
+            t.broker.sync(t.pf, px, lambda s: t.risk.stop_distance(None))
+            eq = t.pf.equity({s: px[s] for s in t.pf.positions})
+            line(eq > 0, f"saldo visto pelo bot: US$ {eq:,.2f} (caixa {t.pf.cash:,.2f}, posições {list(t.pf.positions)})")
+    except Exception as e:
+        line(False, f"conexão/credenciais: {e}")
+    print("\npronto para `bottrade live --once`" if ok else "\nresolva os itens acima antes do modo real")
+    return 0 if ok else 1
 
 
 def cmd_status(cfg, args) -> int:
@@ -136,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("-c", "--config", default="config.toml" if Path("config.toml").exists() else None)
     ap.add_argument("-v", "--verbose", action="store_true")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("backtest", "plan"):
+    for name in ("backtest", "plan", "analise"):
         sp = sub.add_parser(name)
         sp.add_argument("--synthetic", action="store_true", help="dados sintéticos (teste offline)")
         sp.add_argument("--seed", type=int, default=7)
@@ -152,6 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     sp = sub.add_parser("live")
     sp.add_argument("--once", action="store_true")
     sub.add_parser("status")
+    sub.add_parser("check", help="verifica tudo antes do modo real (não envia ordens)")
     sp = sub.add_parser("reset-halt")
     sp.add_argument("--mode", choices=["paper", "live"], default="live")
     args = ap.parse_args(argv)
@@ -159,4 +224,4 @@ def main(argv: list[str] | None = None) -> int:
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = load(args.config)
     return {"backtest": cmd_backtest, "plan": cmd_plan, "approve": cmd_approve, "paper": cmd_paper,
-            "live": cmd_live, "status": cmd_status, "reset-halt": cmd_reset_halt}[args.cmd](cfg, args)
+            "live": cmd_live, "status": cmd_status, "check": cmd_check, "analise": cmd_analise, "reset-halt": cmd_reset_halt}[args.cmd](cfg, args)
