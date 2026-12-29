@@ -1,0 +1,14 @@
+name: checa-hospedagem-painel
+on: {push: {branches: [check-painel]}}
+permissions: {contents: read}
+jobs:
+  c:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          R=SRNOFACEXXXX/bottrade
+          for u in "https://htmlpreview.github.io/?https://github.com/$R/blob/painel-dados/index.html" \
+                   "https://cdn.statically.io/gh/$R/painel-dados/index.html" \
+                   "https://cdn.jsdelivr.net/gh/$R@painel-dados/index.html" \
+                   "https://raw.githack.com/$R/painel-dados/index.html"; do
+            echo "== $u"; curl -sIL -A "Mozilla/5.0" "$u" | grep -iE "^(HTTP|content-type)"; done
