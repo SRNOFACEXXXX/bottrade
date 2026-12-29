@@ -68,3 +68,10 @@ def test_live_paper_short_liquidation_and_lending(tmp_path, monkeypatch):
     lend.cycle(now, {"bear": False, "conv": 0}, {}, 0.05)
     assert lend.s["eq"] == pytest.approx(1000 / 5 * 0.998 * (1 + 0.05 / 365), rel=1e-3)
     assert lend.panel({})["retorno"] > -0.01
+
+
+def test_round2_variants_run():
+    D = _D()
+    for name, kw in deriv.variants():
+        eq = deriv.simulate(D, _sig(D), **kw)
+        assert len(eq) == len(D["idx"]) and eq.iloc[-1] >= 0, name

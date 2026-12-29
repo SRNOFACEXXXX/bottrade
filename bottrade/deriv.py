@@ -120,10 +120,24 @@ def simulate(D: dict, sig: pd.DataFrame, kind: str, lev: float = 1.0, thr: float
     carry_on = False
     curve = [eq]
     fund7 = F.rolling(7).mean() * 365
+    tv = 0.30  # vol anual alvo
+    rvol = np.log(P["close"]).diff().mean(axis=1).rolling(20).std() * math.sqrt(365)
     for t in range(len(idx) - 1):
         # ---- decisão no fechamento de t
-        if kind in ("short", "conv"):
-            if kind == "short":
+        if kind == "combo":
+            bear = bool(sig["bear"].iloc[t])
+            want_carry = (not bear) and bool((fund7.iloc[t] > thr).mean() >= 0.5)
+            if want_carry != carry_on:
+                eq -= eq / 1.5 * (SPOT_FEE + PERP_FEE)
+                carry_on = want_carry
+            new = np.full(n, (-lev if bear else 0.0) / n)
+            eq -= np.abs(new - pos).sum() * eq * PERP_FEE
+            pos = new
+        if kind in ("short", "conv", "volalvo"):
+            if kind == "volalvo":
+                rv = rvol.iloc[t]
+                tgt = -float(np.clip(tv / rv, 0, lev)) if bool(sig["bear"].iloc[t]) and np.isfinite(rv) and rv > 0 else 0.0
+            elif kind == "short":
                 tgt = -lev if bool(sig["bear"].iloc[t]) else 0.0
             else:
                 cv = sig["conv"].iloc[t]
@@ -142,7 +156,7 @@ def simulate(D: dict, sig: pd.DataFrame, kind: str, lev: float = 1.0, thr: float
         fr = F.iloc[t + 1].values
         pnl = 0.0
         idle = 1.0
-        if kind in ("short", "conv"):
+        if kind in ("short", "conv", "volalvo", "combo"):
             for j in range(n):
                 if pos[j] == 0 or not np.isfinite(c0[j] * c1[j]):
                     continue
@@ -156,7 +170,7 @@ def simulate(D: dict, sig: pd.DataFrame, kind: str, lev: float = 1.0, thr: float
                 notional = pos[j] * eq
                 pnl += notional * (c1[j] / c0[j] - 1) - notional * fr[j]   # vendido recebe funding positivo
             idle = 1.0 if not pos.any() else 0.0
-        elif kind == "carry" and carry_on:
+        if kind in ("carry", "combo") and carry_on:
             s0, s1 = S.iloc[t].values, S.iloc[t + 1].values
             N = eq / 1.5 / n
             for j in range(n):
@@ -179,6 +193,8 @@ DESC = {
     "carry": "neutro a mercado: comprado no spot e vendido no perpétuo, recebendo funding",
     "juros": "empresta USDC na Aave v3",
     "conviccao": "alavancagem de −3x a +2x proporcional à convicção (tendência + largura)",
+    "short_volalvo": "vendido no regime de baixa com tamanho pela volatilidade (alvo 30% ao ano)",
+    "combo": "baixa: vendido; fora da baixa: carry se o funding pagar >10% ao ano; senão juros",
 }
 
 
@@ -188,6 +204,9 @@ def variants() -> list[tuple[str, dict]]:
     v += [(f"carry_{int(th * 100)}pct", dict(kind="carry", thr=th, lend=True)) for th in (0.0, 0.05, 0.10)]
     v += [("juros_usdc", dict(kind="lend"))]
     v += [(f"conviccao_k{k}", dict(kind="conv", k=k, thr=1.0, lend=True)) for k in (0.5, 1.0)]
+    # rodada 2 (depois de ver a 1ª): controlar o tamanho pelo risco e combinar o que rendeu
+    v += [(f"short_volalvo_{L}x", dict(kind="volalvo", lev=L, lend=True)) for L in (1, 2)]
+    v += [(f"combo_{L}x", dict(kind="combo", lev=L, thr=0.10, lend=True)) for L in (1,)]
     return v
 
 
@@ -209,14 +228,15 @@ def research(md, D: dict | None = None, extra_trials: int = 0) -> dict:
     curves = {name: simulate(D, sig, **kw) for name, kw in variants()}
     half = len(D["idx"]) // 2
     stats = {k: sharpe_stats(c.pct_change().values[1:]) for k, c in curves.items()}
-    trials = [s["sr"] for s in stats.values()] + [0.0] * extra_trials
+    trials = [s["sr"] for k, s in stats.items() if not k.startswith("juros")] + [0.0] * extra_trials
     fam = lambda n: n.rsplit("_", 1)[0] if not n.startswith("juros") else n
     best_is: dict[str, str] = {}
     for name, c in curves.items():
         f = fam(name)
-        sr = sharpe_stats(c.iloc[: half + 1].pct_change().values[1:])["sr"]
-        if f not in best_is or sr > best_is[f][1]:
-            best_is[f] = (name, sr)
+        m1 = _m(c.iloc[: half + 1])
+        sc = m1["cagr"] / max(abs(m1["max_drawdown"]), 0.02)  # retorno por unidade de queda (pune alavancagem)
+        if f not in best_is or sc > best_is[f][1]:
+            best_is[f] = (name, sc)
     rows = []
     for name, c in curves.items():
         oos = c.iloc[half:]
